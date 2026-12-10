@@ -221,7 +221,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.5.2";
+        public const string CurrentVersion = "2.5.3";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -306,6 +306,21 @@ namespace AntigravityQuotaCapsule
             return false;
         }
 
+        public static void CleanupOldBinary()
+        {
+            try
+            {
+                string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+                string oldExe = selfExe + ".old";
+                if (File.Exists(oldExe)) File.Delete(oldExe);
+                string newExe = selfExe + ".new";
+                if (File.Exists(newExe)) File.Delete(newExe);
+            }
+            catch
+            {
+            }
+        }
+
         public static string DownloadAndApplyUpdate(UpdateCheckResult update)
         {
             if (update == null || string.IsNullOrEmpty(update.DownloadUrl))
@@ -314,8 +329,10 @@ namespace AntigravityQuotaCapsule
             }
 
             string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+            string selfDir = System.IO.Path.GetDirectoryName(selfExe);
             string tempDir = System.IO.Path.GetTempPath();
-            string tempExe = System.IO.Path.Combine(tempDir, "QuotaCapsule_update_" + update.LatestVersion + ".exe");
+            string stagedNewExe = System.IO.Path.Combine(selfDir, "QuotaCapsule.exe.new");
+            string backupOldExe = selfExe + ".old";
 
             try
             {
@@ -329,59 +346,76 @@ namespace AntigravityQuotaCapsule
 
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var rs = resp.GetResponseStream())
-                using (var fs = new FileStream(tempExe, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (var fs = new FileStream(stagedNewExe, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
                     if (rs == null) return "下载流为空";
                     rs.CopyTo(fs);
                 }
 
                 // 校验下载文件完整性（非空且包含有效 Windows PE 头 "MZ"）
-                var fi = new FileInfo(tempExe);
+                var fi = new FileInfo(stagedNewExe);
                 if (!fi.Exists || fi.Length < 16384)
                 {
-                    try { File.Delete(tempExe); } catch { }
+                    try { File.Delete(stagedNewExe); } catch { }
                     return "下载的文件大小异常，已取消更新。";
                 }
-                using (var fs = new FileStream(tempExe, FileMode.Open, FileAccess.Read))
+                using (var fs = new FileStream(stagedNewExe, FileMode.Open, FileAccess.Read))
                 {
                     int b0 = fs.ReadByte();
                     int b1 = fs.ReadByte();
                     if (b0 != 'M' || b1 != 'Z')
                     {
                         fs.Close();
-                        try { File.Delete(tempExe); } catch { }
+                        try { File.Delete(stagedNewExe); } catch { }
                         return "下载的文件不是有效的 Windows 程序，已取消更新。";
                     }
                 }
 
-                // 生成原地原子替换并自动重启脚本
-                string updaterBat = System.IO.Path.Combine(tempDir, "quota_capsule_self_update.cmd");
+                // 核心：Windows 允许在进程运行中直接同盘重命名当前 exe，彻底规避文件锁与宿主重连竞态！
+                if (File.Exists(backupOldExe))
+                {
+                    try
+                    {
+                        File.Delete(backupOldExe);
+                    }
+                    catch
+                    {
+                        // 如果旧 .old 仍被残留进程占用，改用时间戳后缀避开冲突
+                        backupOldExe = selfExe + ".old." + DateTime.UtcNow.Ticks;
+                    }
+                }
+
+                File.Move(selfExe, backupOldExe);
+                try
+                {
+                    File.Move(stagedNewExe, selfExe);
+                }
+                catch
+                {
+                    // 若第二步失败，立即回滚原文件
+                    try { if (!File.Exists(selfExe) && File.Exists(backupOldExe)) File.Move(backupOldExe, selfExe); } catch { }
+                    throw;
+                }
+
+                // 此时磁盘上的 selfExe 已经 100% 是新版本！
+                // 启动无黑框重启辅助脚本（使用 ping 替代无控制台下会报错的 timeout），杀掉旧进程并拉起新版
+                string restartBat = System.IO.Path.Combine(tempDir, "quota_capsule_restart_" + Process.GetCurrentProcess().Id + ".cmd");
                 string batContent =
                     "@echo off\r\n" +
-                    "chcp 65001 >nul\r\n" +
-                    "timeout /t 1 /nobreak >nul\r\n" +
+                    "ping -n 2 127.0.0.1 >nul\r\n" +
                     "taskkill /F /IM QuotaCapsule.exe >nul 2>&1\r\n" +
-                    "set RETRIES=0\r\n" +
-                    ":retry\r\n" +
-                    "copy /Y \"" + tempExe + "\" \"" + selfExe + "\" >nul 2>&1\r\n" +
-                    "if errorlevel 1 (\r\n" +
-                    "  set /a RETRIES+=1\r\n" +
-                    "  if %RETRIES% LSS 12 (\r\n" +
-                    "    timeout /t 1 /nobreak >nul\r\n" +
-                    "    goto retry\r\n" +
-                    "  )\r\n" +
-                    "  exit /b 1\r\n" +
-                    ")\r\n" +
-                    "del /F /Q \"" + tempExe + "\" >nul 2>&1\r\n" +
+                    "ping -n 2 127.0.0.1 >nul\r\n" +
                     "start \"\" \"" + selfExe + "\"\r\n" +
+                    "ping -n 3 127.0.0.1 >nul\r\n" +
+                    "del /F /Q \"" + backupOldExe + "\" >nul 2>&1\r\n" +
                     "del /F /Q \"%~f0\" >nul 2>&1\r\n";
 
-                File.WriteAllText(updaterBat, batContent, new UTF8Encoding(false));
+                File.WriteAllText(restartBat, batContent, new UTF8Encoding(false));
 
                 var psi = new ProcessStartInfo
                 {
                     FileName = "cmd.exe",
-                    Arguments = "/c \"" + updaterBat + "\"",
+                    Arguments = "/c \"" + restartBat + "\"",
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
@@ -391,7 +425,7 @@ namespace AntigravityQuotaCapsule
             }
             catch (Exception ex)
             {
-                try { if (File.Exists(tempExe)) File.Delete(tempExe); } catch { }
+                try { if (File.Exists(stagedNewExe)) File.Delete(stagedNewExe); } catch { }
                 return "下载更新失败：" + ex.Message;
             }
         }
@@ -3104,6 +3138,8 @@ namespace AntigravityQuotaCapsule
                 {
                     return;
                 }
+
+                UpdateChecker.CleanupOldBinary();
 
                 var app = new Application();
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
