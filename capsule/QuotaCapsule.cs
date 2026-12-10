@@ -1,0 +1,2166 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace AntigravityQuotaCapsule
+{
+    public enum HostClient
+    {
+        None,
+        Antigravity,
+        Codex
+    }
+
+    [DataContract]
+    public class QuotaPool
+    {
+        [DataMember(Name = "id")]
+        public string Id { get; set; }
+
+        [DataMember(Name = "name")]
+        public string Name { get; set; }
+
+        [DataMember(Name = "subtitle")]
+        public string Subtitle { get; set; }
+
+        [DataMember(Name = "remainingPercent")]
+        public int RemainingPercent { get; set; }
+
+        [DataMember(Name = "secondaryNote")]
+        public string SecondaryNote { get; set; }
+
+        [DataMember(Name = "status")]
+        public string Status { get; set; }
+    }
+
+    [DataContract]
+    public class QuotaSnapshot
+    {
+        [DataMember(Name = "ok")]
+        public bool Ok { get; set; }
+
+        [DataMember(Name = "fetchedAt")]
+        public string FetchedAt { get; set; }
+
+        [DataMember(Name = "pools")]
+        public List<QuotaPool> Pools { get; set; }
+
+        [DataMember(Name = "error")]
+        public string Error { get; set; }
+    }
+
+    // agy usage --json 响应结构
+    [DataContract]
+    public class AgyUsageBucket
+    {
+        [DataMember(Name = "id")]
+        public string Id { get; set; }
+
+        [DataMember(Name = "name")]
+        public string Name { get; set; }
+
+        [DataMember(Name = "window")]
+        public string Window { get; set; }
+
+        [DataMember(Name = "remaining_fraction")]
+        public double RemainingFraction { get; set; }
+
+        [DataMember(Name = "reset_time")]
+        public string ResetTime { get; set; }
+    }
+
+    [DataContract]
+    public class AgyUsageGroup
+    {
+        [DataMember(Name = "name")]
+        public string Name { get; set; }
+
+        [DataMember(Name = "description")]
+        public string Description { get; set; }
+
+        [DataMember(Name = "buckets")]
+        public List<AgyUsageBucket> Buckets { get; set; }
+    }
+
+    [DataContract]
+    public class AgyUsageData
+    {
+        [DataMember(Name = "groups")]
+        public List<AgyUsageGroup> Groups { get; set; }
+    }
+
+    [DataContract]
+    public class AgyUsageCommand
+    {
+        [DataMember(Name = "name")]
+        public string Name { get; set; }
+
+        [DataMember(Name = "data")]
+        public AgyUsageData Data { get; set; }
+    }
+
+    [DataContract]
+    public class AgyUsageResponse
+    {
+        [DataMember(Name = "status")]
+        public string Status { get; set; }
+
+        [DataMember(Name = "command")]
+        public AgyUsageCommand Command { get; set; }
+    }
+
+    // Codex app-server JSON-RPC account/rateLimits/read 响应结构
+    [DataContract]
+    public class CodexLiveWindow
+    {
+        [DataMember(Name = "usedPercent")]
+        public double UsedPercent { get; set; }
+
+        [DataMember(Name = "windowDurationMins")]
+        public int WindowDurationMins { get; set; }
+
+        [DataMember(Name = "resetsAt")]
+        public long ResetsAt { get; set; }
+    }
+
+    [DataContract]
+    public class CodexLiveLimitEntry
+    {
+        [DataMember(Name = "limitId")]
+        public string LimitId { get; set; }
+
+        [DataMember(Name = "limitName")]
+        public string LimitName { get; set; }
+
+        [DataMember(Name = "primary")]
+        public CodexLiveWindow Primary { get; set; }
+
+        [DataMember(Name = "secondary")]
+        public CodexLiveWindow Secondary { get; set; }
+    }
+
+    [DataContract]
+    public class CodexLiveResult
+    {
+        [DataMember(Name = "rateLimits")]
+        public CodexLiveLimitEntry RateLimits { get; set; }
+
+        [DataMember(Name = "rateLimitsByLimitId")]
+        public Dictionary<string, CodexLiveLimitEntry> RateLimitsByLimitId { get; set; }
+    }
+
+    [DataContract]
+    public class CodexLiveRpcResponse
+    {
+        [DataMember(Name = "id")]
+        public int Id { get; set; }
+
+        [DataMember(Name = "result")]
+        public CodexLiveResult Result { get; set; }
+    }
+
+    [DataContract]
+    public class CapsulePrefs
+    {
+        [DataMember(Name = "offsetFromRight")]
+        public double OffsetFromRight { get; set; }
+
+        [DataMember(Name = "offsetFromTop")]
+        public double OffsetFromTop { get; set; }
+
+        [DataMember(Name = "codexOffsetFromRight")]
+        public double CodexOffsetFromRight { get; set; }
+
+        [DataMember(Name = "codexOffsetFromTop")]
+        public double CodexOffsetFromTop { get; set; }
+
+        [DataMember(Name = "hasCodexOffset")]
+        public bool HasCodexOffset { get; set; }
+
+        [DataMember(Name = "alwaysShow")]
+        public bool AlwaysShow { get; set; }
+
+        public static CapsulePrefs CreateDefault()
+        {
+            return new CapsulePrefs
+            {
+                OffsetFromRight = 160,
+                OffsetFromTop = 6,
+                CodexOffsetFromRight = 160,
+                CodexOffsetFromTop = 6,
+                HasCodexOffset = true,
+                AlwaysShow = false
+            };
+        }
+    }
+
+    internal static class NativeMethods
+    {
+        public const int GWL_EXSTYLE = -20;
+        public const int WS_EX_TOOLWINDOW = 0x00000080;
+        public const int WS_EX_NOACTIVATE = 0x08000000;
+        public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll")]
+        public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool CloseHandle(IntPtr hObject);
+
+        public static string GetProcessImagePath(uint pid)
+        {
+            IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (handle == IntPtr.Zero) return "";
+            try
+            {
+                var sb = new StringBuilder(1024);
+                int size = sb.Capacity;
+                if (QueryFullProcessImageName(handle, 0, sb, ref size))
+                {
+                    return sb.ToString();
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                CloseHandle(handle);
+            }
+            return "";
+        }
+    }
+
+    // 通过官方 Antigravity CLI（agy usage --json）实时查询 Antigravity 额度
+    public sealed class AntigravityLiveClient
+    {
+        private static readonly DataContractJsonSerializer AgySerializer =
+            new DataContractJsonSerializer(typeof(AgyUsageResponse));
+
+        public QuotaSnapshot QueryLiveSnapshot()
+        {
+            var empty = new QuotaSnapshot
+            {
+                Ok = false,
+                FetchedAt = DateTime.UtcNow.ToString("o"),
+                Pools = new List<QuotaPool>()
+            };
+
+            string agyPath = FindAgyExecutable();
+            if (string.IsNullOrEmpty(agyPath))
+            {
+                empty.Error = "未找到官方 agy CLI";
+                return empty;
+            }
+
+            Process proc = null;
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = agyPath,
+                    Arguments = "usage --json",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+
+                proc = Process.Start(psi);
+                if (proc == null)
+                {
+                    empty.Error = "无法启动 agy";
+                    return empty;
+                }
+
+                var outTask = proc.StandardOutput.ReadToEndAsync();
+                var errTask = proc.StandardError.ReadToEndAsync();
+
+                if (!proc.WaitForExit(20000))
+                {
+                    try { proc.Kill(); } catch { }
+                    empty.Error = "agy 同步超时";
+                    return empty;
+                }
+
+                outTask.Wait(2000);
+                errTask.Wait(1000);
+                string stdout = outTask.IsCompleted ? outTask.Result : "";
+                string stderr = errTask.IsCompleted ? errTask.Result : "";
+
+                if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+                {
+                    string combined = (stdout + "\n" + stderr).Trim();
+                    empty.Error = ClassifyAgyError(combined, proc.ExitCode);
+                    return empty;
+                }
+
+                QuotaSnapshot parsed = ParseAgyUsageJson(stdout);
+                if (!parsed.Ok && !string.IsNullOrWhiteSpace(stderr))
+                {
+                    string classified = ClassifyAgyError(stdout + "\n" + stderr, proc.ExitCode);
+                    if (classified == "AGY_AUTH_REQUIRED" || classified == "AGY_API_KEY_UNSUPPORTED")
+                    {
+                        parsed.Error = classified;
+                    }
+                }
+                return parsed;
+            }
+            catch (Exception ex)
+            {
+                empty.Error = ex.Message;
+                return empty;
+            }
+            finally
+            {
+                if (proc != null)
+                {
+                    try { proc.Dispose(); } catch { }
+                }
+            }
+        }
+
+        public static string ClassifyAgyError(string output, int exitCode)
+        {
+            if (!string.IsNullOrWhiteSpace(output))
+            {
+                string lower = output.ToLowerInvariant();
+                if (lower.Contains("api key") && (lower.Contains("not available") || lower.Contains("unsupported") || lower.Contains("aistudio")))
+                {
+                    return "AGY_API_KEY_UNSUPPORTED";
+                }
+                if (lower.Contains("unauthenticated") ||
+                    lower.Contains("not logged in") ||
+                    lower.Contains("sign in") ||
+                    lower.Contains("please login") ||
+                    lower.Contains("authentication required") ||
+                    lower.Contains("no credentials") ||
+                    lower.Contains("unauthorized") ||
+                    lower.Contains("401"))
+                {
+                    return "AGY_AUTH_REQUIRED";
+                }
+            }
+            return "agy 返回错误 (" + exitCode + ")";
+        }
+
+        public static QuotaSnapshot ParseAgyUsageJson(string rawOutput)
+        {
+            var snap = new QuotaSnapshot
+            {
+                Ok = false,
+                FetchedAt = DateTime.UtcNow.ToString("o"),
+                Pools = new List<QuotaPool>()
+            };
+
+            int jsonStart = rawOutput.IndexOf('{');
+            int jsonEnd = rawOutput.LastIndexOf('}');
+            if (jsonStart < 0 || jsonEnd <= jsonStart)
+            {
+                snap.Error = "未解析到 JSON 输出";
+                return snap;
+            }
+
+            string json = rawOutput.Substring(jsonStart, jsonEnd - jsonStart + 1);
+            using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+            {
+                var parsed = (AgyUsageResponse)AgySerializer.ReadObject(ms);
+                if (parsed == null || parsed.Command == null || parsed.Command.Data == null || parsed.Command.Data.Groups == null)
+                {
+                    snap.Error = "agy 返回结构为空";
+                    return snap;
+                }
+
+                foreach (AgyUsageGroup group in parsed.Command.Data.Groups)
+                {
+                    if (group == null || group.Buckets == null || group.Buckets.Count == 0) continue;
+
+                    AgyUsageBucket fiveHour = null;
+                    AgyUsageBucket weekly = null;
+                    foreach (AgyUsageBucket b in group.Buckets)
+                    {
+                        if (b == null) continue;
+                        if (string.Equals(b.Window, "5h", StringComparison.OrdinalIgnoreCase))
+                        {
+                            fiveHour = b;
+                        }
+                        else if (string.Equals(b.Window, "weekly", StringComparison.OrdinalIgnoreCase))
+                        {
+                            weekly = b;
+                        }
+                    }
+
+                    AgyUsageBucket primary = fiveHour ?? weekly ?? group.Buckets[0];
+                    int primaryPct = ClampPercent(primary.RemainingFraction);
+
+                    string secondaryNote = null;
+                    if (fiveHour != null && weekly != null)
+                    {
+                        int weeklyPct = ClampPercent(weekly.RemainingFraction);
+                        if (weeklyPct < 100)
+                        {
+                            secondaryNote = "/ " + weeklyPct + "%";
+                        }
+                    }
+
+                    int effectiveMin = primaryPct;
+                    if (weekly != null)
+                    {
+                        int wp = ClampPercent(weekly.RemainingFraction);
+                        if (wp < effectiveMin) effectiveMin = wp;
+                    }
+
+                    string status = effectiveMin >= 50 ? "healthy" : (effectiveMin >= 20 ? "warning" : "critical");
+                    string shortName = ShortenGroupName(group.Name);
+
+                    snap.Pools.Add(new QuotaPool
+                    {
+                        Id = primary.Id ?? shortName.ToLowerInvariant(),
+                        Name = shortName,
+                        Subtitle = group.Description,
+                        RemainingPercent = primaryPct,
+                        SecondaryNote = secondaryNote,
+                        Status = status
+                    });
+                }
+
+                if (snap.Pools.Count > 0)
+                {
+                    snap.Ok = true;
+                }
+            }
+
+            return snap;
+        }
+
+        private static int ClampPercent(double fraction)
+        {
+            int pct = (int)Math.Round(fraction * 100.0);
+            if (pct < 0) return 0;
+            if (pct > 100) return 100;
+            return pct;
+        }
+
+        private static string ShortenGroupName(string groupName)
+        {
+            if (string.IsNullOrWhiteSpace(groupName)) return "Model";
+            if (groupName.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0) return "Gemini";
+            if (groupName.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0) return "Claude";
+            return groupName.Replace("Models", "").Replace("models", "").Trim();
+        }
+
+        public static string FindAgyExecutable()
+        {
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(localAppData))
+            {
+                string defaultPath = System.IO.Path.Combine(localAppData, "agy", "bin", "agy.exe");
+                if (File.Exists(defaultPath)) return defaultPath;
+            }
+
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (string dir in pathEnv.Split(';'))
+            {
+                string trimmed = dir.Trim();
+                if (string.IsNullOrEmpty(trimmed)) continue;
+                try
+                {
+                    string candidate = System.IO.Path.Combine(trimmed, "agy.exe");
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch
+                {
+                }
+            }
+            return "";
+        }
+    }
+
+    // 通过官方 codex app-server --stdio 协议实时查询 Codex 额度（account/rateLimits/read）
+    public sealed class CodexLiveClient : IDisposable
+    {
+        private static readonly DateTime UnixEpoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        private static readonly DataContractJsonSerializer RpcSerializer = new DataContractJsonSerializer(
+            typeof(CodexLiveRpcResponse),
+            new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true }
+        );
+
+        private readonly object _lock = new object();
+        private Process _proc;
+        private int _nextId = 1;
+        private bool _disposed = false;
+
+        public QuotaSnapshot QueryLiveSnapshot()
+        {
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = "已关闭" };
+                }
+
+                try
+                {
+                    if (!EnsureConnected())
+                    {
+                        return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = "未找到 Codex CLI" };
+                    }
+
+                    int reqId = ++_nextId;
+                    string req = "{\"jsonrpc\":\"2.0\",\"id\":" + reqId + ",\"method\":\"account/rateLimits/read\",\"params\":{}}";
+                    _proc.StandardInput.WriteLine(req);
+                    _proc.StandardInput.Flush();
+
+                    string respLine = ReadResponseForId(reqId, timeoutMs: 20000);
+                    if (string.IsNullOrEmpty(respLine))
+                    {
+                        ResetProcess();
+                        return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = "Codex 额度同步超时" };
+                    }
+
+                    return ParseRpcResponse(respLine);
+                }
+                catch (Exception ex)
+                {
+                    ResetProcess();
+                    return new QuotaSnapshot
+                    {
+                        Ok = false,
+                        FetchedAt = DateTime.UtcNow.ToString("o"),
+                        Pools = new List<QuotaPool>(),
+                        Error = ex.Message
+                    };
+                }
+            }
+        }
+
+        public static QuotaSnapshot ParseRpcResponse(string jsonLine)
+        {
+            var snap = new QuotaSnapshot
+            {
+                Ok = false,
+                FetchedAt = DateTime.UtcNow.ToString("o"),
+                Pools = new List<QuotaPool>()
+            };
+
+            using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(jsonLine)))
+            {
+                var rpc = (CodexLiveRpcResponse)RpcSerializer.ReadObject(ms);
+                if (rpc == null || rpc.Result == null)
+                {
+                    snap.Error = "Codex 返回空结果";
+                    return snap;
+                }
+
+                long nowUnix = (long)(DateTime.UtcNow - UnixEpoch).TotalSeconds;
+                var entries = new List<CodexLiveLimitEntry>();
+
+                if (rpc.Result.RateLimitsByLimitId != null && rpc.Result.RateLimitsByLimitId.Count > 0)
+                {
+                    foreach (var kv in rpc.Result.RateLimitsByLimitId)
+                    {
+                        if (kv.Value != null) entries.Add(kv.Value);
+                    }
+                    entries.Sort((a, b) =>
+                    {
+                        bool aMain = string.Equals(a.LimitId, "codex", StringComparison.OrdinalIgnoreCase);
+                        bool bMain = string.Equals(b.LimitId, "codex", StringComparison.OrdinalIgnoreCase);
+                        if (aMain != bMain) return aMain ? -1 : 1;
+                        return string.Compare(a.LimitId, b.LimitId, StringComparison.OrdinalIgnoreCase);
+                    });
+                }
+                else if (rpc.Result.RateLimits != null)
+                {
+                    entries.Add(rpc.Result.RateLimits);
+                }
+
+                foreach (var entry in entries)
+                {
+                    string prefix = BuildPrefix(entry);
+                    if (entry.Primary != null)
+                    {
+                        snap.Pools.Add(BuildPool((entry.LimitId ?? "codex") + "-primary", prefix, entry.Primary, nowUnix));
+                    }
+                    if (entry.Secondary != null)
+                    {
+                        snap.Pools.Add(BuildPool((entry.LimitId ?? "codex") + "-secondary", prefix, entry.Secondary, nowUnix));
+                    }
+                }
+
+                if (snap.Pools.Count > 0)
+                {
+                    snap.Ok = true;
+                }
+            }
+
+            return snap;
+        }
+
+        private static string BuildPrefix(CodexLiveLimitEntry entry)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.LimitName))
+            {
+                string name = entry.LimitName.Trim();
+                if (name.IndexOf("Spark", StringComparison.OrdinalIgnoreCase) >= 0) return "Spark";
+                if (name.Length <= 12) return name;
+            }
+            return "Codex";
+        }
+
+        private static QuotaPool BuildPool(string id, string prefix, CodexLiveWindow limit, long nowUnix)
+        {
+            int remaining;
+            if (limit.ResetsAt > 0 && nowUnix >= limit.ResetsAt)
+            {
+                remaining = 100;
+            }
+            else
+            {
+                remaining = (int)Math.Round(100.0 - limit.UsedPercent);
+                if (remaining < 0) remaining = 0;
+                if (remaining > 100) remaining = 100;
+            }
+
+            string winLabel = FormatWindowLabel(limit.WindowDurationMins);
+            string status = remaining >= 50 ? "healthy" : (remaining >= 20 ? "warning" : "critical");
+
+            return new QuotaPool
+            {
+                Id = id,
+                Name = prefix,
+                SecondaryNote = string.IsNullOrEmpty(winLabel) ? null : winLabel,
+                RemainingPercent = remaining,
+                Status = status
+            };
+        }
+
+        private static string FormatWindowLabel(int minutes)
+        {
+            if (minutes <= 0) return "";
+            if (minutes == 300) return "5h";
+            if (minutes == 10080) return "7d";
+            if (minutes % 1440 == 0) return (minutes / 1440) + "d";
+            if (minutes % 60 == 0) return (minutes / 60) + "h";
+            return minutes + "m";
+        }
+
+        private bool EnsureConnected()
+        {
+            if (_proc != null && !_proc.HasExited)
+            {
+                return true;
+            }
+
+            ResetProcess();
+            string exePath = FindCodexExecutable();
+            if (string.IsNullOrEmpty(exePath))
+            {
+                return false;
+            }
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = "app-server --stdio",
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+
+            _proc = Process.Start(psi);
+            if (_proc == null) return false;
+
+            _proc.BeginErrorReadLine();
+
+            int initId = ++_nextId;
+            string initReq = "{\"jsonrpc\":\"2.0\",\"id\":" + initId + ",\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"quota-capsule\",\"version\":\"2.0.0\"}}}";
+            _proc.StandardInput.WriteLine(initReq);
+            _proc.StandardInput.Flush();
+
+            string initResp = ReadResponseForId(initId, timeoutMs: 12000);
+            if (string.IsNullOrEmpty(initResp))
+            {
+                ResetProcess();
+                return false;
+            }
+
+            _proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}");
+            _proc.StandardInput.Flush();
+            return true;
+        }
+
+        private string ReadResponseForId(int expectedId, int timeoutMs)
+        {
+            string idToken = "\"id\":" + expectedId;
+            string idTokenSpaced = "\"id\": " + expectedId;
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+
+            while (DateTime.UtcNow < deadline && _proc != null && !_proc.HasExited)
+            {
+                int remaining = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+                if (remaining <= 0) break;
+
+                var readTask = _proc.StandardOutput.ReadLineAsync();
+                if (!readTask.Wait(remaining))
+                {
+                    break;
+                }
+
+                string line = readTask.Result;
+                if (line == null) break;
+                if (line.IndexOf(idToken, StringComparison.Ordinal) >= 0 ||
+                    line.IndexOf(idTokenSpaced, StringComparison.Ordinal) >= 0)
+                {
+                    return line;
+                }
+            }
+            return null;
+        }
+
+        public static string FindCodexExecutable()
+        {
+            try
+            {
+                Process[] procs = Process.GetProcessesByName("codex");
+                if (procs != null)
+                {
+                    foreach (Process p in procs)
+                    {
+                        string img = NativeMethods.GetProcessImagePath((uint)p.Id);
+                        p.Dispose();
+                        if (!string.IsNullOrEmpty(img) && File.Exists(img))
+                        {
+                            return img;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                Process[] procs = Process.GetProcessesByName("ChatGPT");
+                if (procs != null)
+                {
+                    foreach (Process p in procs)
+                    {
+                        string img = NativeMethods.GetProcessImagePath((uint)p.Id);
+                        p.Dispose();
+                        if (!string.IsNullOrEmpty(img) && img.IndexOf("OpenAI.Codex", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            string appDir = System.IO.Path.GetDirectoryName(img);
+                            if (!string.IsNullOrEmpty(appDir))
+                            {
+                                string candidate = System.IO.Path.Combine(appDir, "resources", "codex.exe");
+                                if (File.Exists(candidate)) return candidate;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return "";
+        }
+
+        public void ResetProcess()
+        {
+            try
+            {
+                if (_proc != null)
+                {
+                    if (!_proc.HasExited) _proc.Kill();
+                    _proc.Dispose();
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _proc = null;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                _disposed = true;
+                ResetProcess();
+            }
+        }
+    }
+
+    public class CapsuleWindow : Window
+    {
+        private static readonly FontFamily UiFont = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+        private static readonly FontFamily DisplayFont = new FontFamily("Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI");
+
+        private readonly string _antigravitySnapshotPath;
+        private readonly string _prefsPath;
+        private CapsulePrefs _prefs;
+
+        private Border _capsuleBorder;
+        private DropShadowEffect _capsuleShadow;
+        private StackPanel _poolsPanel;
+        private MenuItem _installAgyMenuItem;
+        private MenuItem _loginAgyMenuItem;
+        private ContextMenu _contextMenu;
+
+        private volatile QuotaSnapshot _antigravitySnapshot;
+        private volatile QuotaSnapshot _codexSnapshot;
+        private HostClient _activeClient = HostClient.Antigravity;
+        private HostClient _lastRenderedClient = HostClient.None;
+        private string _lastRenderedSignature = "";
+
+        private bool _isDarkTheme = true;
+        private bool _isHovered = false;
+        private bool _isDragging = false;
+        private Point _dragStartScreen;
+        private double _dragStartLeft;
+        private double _dragStartTop;
+        private NativeMethods.RECT _lastTargetRect;
+        private bool _hasLastTargetRect = false;
+        private int _missingHostTicks = 0;
+
+        private readonly AntigravityLiveClient _agLiveClient = new AntigravityLiveClient();
+        private readonly CodexLiveClient _codexLiveClient = new CodexLiveClient();
+        private readonly AutoResetEvent _agPollSignal = new AutoResetEvent(false);
+        private readonly AutoResetEvent _codexPollSignal = new AutoResetEvent(false);
+        private volatile bool _stopBackground = false;
+        private DateTime _lastAgPollUtc = DateTime.MinValue;
+        private DateTime _lastCodexPollUtc = DateTime.MinValue;
+
+        private readonly DispatcherTimer _windowTrackTimer;
+        private readonly DispatcherTimer _housekeepingTimer;
+
+        public CapsuleWindow()
+        {
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string dataDir = System.IO.Path.Combine(userProfile, ".gemini", "antigravity", "plugin_data", "quota-bar");
+            _antigravitySnapshotPath = System.IO.Path.Combine(dataDir, "quota_snapshot.json");
+            _prefsPath = System.IO.Path.Combine(dataDir, "capsule_prefs.json");
+            _prefs = LoadPrefs();
+
+            Title = "Quota Capsule";
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            ResizeMode = ResizeMode.NoResize;
+            SizeToContent = SizeToContent.WidthAndHeight;
+
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
+
+            _isDarkTheme = ReadSystemDarkTheme();
+            BuildVisualTree();
+            BuildContextMenu();
+
+            SourceInitialized += OnSourceInitialized;
+            Closed += OnWindowClosed;
+            MouseLeftButtonDown += OnCapsuleMouseDown;
+            MouseMove += OnCapsuleMouseMove;
+            MouseLeftButtonUp += OnCapsuleMouseUp;
+
+            LoadInitialAntigravityCache();
+            RenderPools(force: true);
+            StartAntigravityLivePollingThread();
+            StartCodexLivePollingThread();
+
+            _windowTrackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _windowTrackTimer.Tick += (s, e) => SyncWindowVisibilityAndPosition();
+            _windowTrackTimer.Start();
+
+            _housekeepingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+            _housekeepingTimer.Tick += (s, e) =>
+            {
+                if (!IsAnySupportedHostRunning())
+                {
+                    _missingHostTicks++;
+                    if (_missingHostTicks >= 3)
+                    {
+                        Application.Current.Shutdown();
+                        return;
+                    }
+                }
+                else
+                {
+                    _missingHostTicks = 0;
+                }
+
+                bool dark = ReadSystemDarkTheme();
+                if (dark != _isDarkTheme)
+                {
+                    _isDarkTheme = dark;
+                    ApplyTheme();
+                    BuildContextMenu();
+                    RenderPools(force: true);
+                }
+            };
+            _housekeepingTimer.Start();
+        }
+
+        private void StartAntigravityLivePollingThread()
+        {
+            var thread = new Thread(() =>
+            {
+                while (!_stopBackground)
+                {
+                    if (IsProcessAlive("Antigravity"))
+                    {
+                        QuotaSnapshot snap = _agLiveClient.QueryLiveSnapshot();
+                        bool isAuthOrModeError = snap != null && (
+                            string.Equals(snap.Error, "AGY_AUTH_REQUIRED", StringComparison.Ordinal) ||
+                            string.Equals(snap.Error, "AGY_API_KEY_UNSUPPORTED", StringComparison.Ordinal)
+                        );
+                        if (snap != null && (snap.Ok || _antigravitySnapshot == null || isAuthOrModeError))
+                        {
+                            _antigravitySnapshot = snap;
+                            _lastAgPollUtc = DateTime.UtcNow;
+                            Dispatcher.BeginInvoke(new Action(() => RenderPools(force: false)));
+                        }
+                    }
+
+                    _agPollSignal.WaitOne(20000);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "AntigravityLiveQuotaPoller"
+            };
+            thread.Start();
+        }
+
+        private void StartCodexLivePollingThread()
+        {
+            var thread = new Thread(() =>
+            {
+                while (!_stopBackground)
+                {
+                    if (IsCodexRunning())
+                    {
+                        QuotaSnapshot snap = _codexLiveClient.QueryLiveSnapshot();
+                        if (snap != null && (snap.Ok || _codexSnapshot == null))
+                        {
+                            _codexSnapshot = snap;
+                            _lastCodexPollUtc = DateTime.UtcNow;
+                            Dispatcher.BeginInvoke(new Action(() => RenderPools(force: false)));
+                        }
+                    }
+                    else
+                    {
+                        _codexLiveClient.ResetProcess();
+                    }
+
+                    _codexPollSignal.WaitOne(15000);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "CodexLiveQuotaPoller"
+            };
+            thread.Start();
+        }
+
+        private void OnWindowClosed(object sender, EventArgs e)
+        {
+            _stopBackground = true;
+            _agPollSignal.Set();
+            _codexPollSignal.Set();
+            _codexLiveClient.Dispose();
+        }
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            int exStyle = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
+            NativeMethods.SetWindowLong(
+                hwnd,
+                NativeMethods.GWL_EXSTYLE,
+                exStyle | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE
+            );
+            SyncWindowVisibilityAndPosition();
+        }
+
+        private void BuildVisualTree()
+        {
+            // 适度留白承载柔和贴地阴影，避免裁切
+            var outerGrid = new Grid { Margin = new Thickness(7, 5, 7, 9) };
+
+            _capsuleShadow = new DropShadowEffect
+            {
+                Color = Colors.Black,
+                BlurRadius = 10,
+                ShadowDepth = 1.5,
+                Opacity = 0.18,
+                Direction = 270
+            };
+
+            _capsuleBorder = new Border
+            {
+                Height = 26,
+                CornerRadius = new CornerRadius(13),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 0, 11, 0),
+                SnapsToDevicePixels = true,
+                Cursor = Cursors.Hand,
+                Opacity = 0.93,
+                Effect = _capsuleShadow
+            };
+
+            _capsuleBorder.MouseEnter += (s, e) =>
+            {
+                _isHovered = true;
+                _capsuleBorder.Opacity = 1.0;
+                ApplyTheme();
+            };
+            _capsuleBorder.MouseLeave += (s, e) =>
+            {
+                _isHovered = false;
+                _capsuleBorder.Opacity = 0.93;
+                ApplyTheme();
+            };
+
+            _poolsPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            _capsuleBorder.Child = _poolsPanel;
+            outerGrid.Children.Add(_capsuleBorder);
+            Content = outerGrid;
+
+            ApplyTheme();
+        }
+
+        private void BuildContextMenu()
+        {
+            var menu = new ContextMenu
+            {
+                Style = CreateModernContextMenuStyle()
+            };
+
+            var itemStyle = CreateModernMenuItemStyle();
+
+            var refreshNowItem = new MenuItem { Header = "立即刷新额度", Style = itemStyle };
+            refreshNowItem.Click += (s, e) =>
+            {
+                ThreadPool.QueueUserWorkItem(_ => _codexLiveClient.ResetProcess());
+                _agPollSignal.Set();
+                _codexPollSignal.Set();
+            };
+
+            _installAgyMenuItem = new MenuItem
+            {
+                Header = "安装 Antigravity CLI (agy)",
+                Style = itemStyle,
+                Visibility = string.IsNullOrEmpty(AntigravityLiveClient.FindAgyExecutable())
+                    ? Visibility.Visible
+                    : Visibility.Collapsed
+            };
+            _installAgyMenuItem.Click += (s, e) => LaunchOfficialAgyInstaller();
+
+            _loginAgyMenuItem = new MenuItem
+            {
+                Header = "打开 agy 登录账号",
+                Style = itemStyle,
+                Visibility = Visibility.Collapsed
+            };
+            _loginAgyMenuItem.Click += (s, e) => LaunchAgyLogin();
+
+            var alwaysShowItem = new MenuItem
+            {
+                Header = "始终显示（切软件不隐藏）",
+                IsCheckable = true,
+                IsChecked = _prefs.AlwaysShow,
+                Style = itemStyle
+            };
+            alwaysShowItem.Click += (s, e) =>
+            {
+                _prefs.AlwaysShow = alwaysShowItem.IsChecked;
+                SavePrefs();
+                SyncWindowVisibilityAndPosition();
+            };
+
+            var resetPosItem = new MenuItem { Header = "重置当前窗口位置", Style = itemStyle };
+            resetPosItem.Click += (s, e) =>
+            {
+                if (_activeClient == HostClient.Codex)
+                {
+                    _prefs.CodexOffsetFromRight = 160;
+                    _prefs.CodexOffsetFromTop = 6;
+                    _prefs.HasCodexOffset = true;
+                }
+                else
+                {
+                    _prefs.OffsetFromRight = 160;
+                    _prefs.OffsetFromTop = 6;
+                }
+                SavePrefs();
+                SyncWindowVisibilityAndPosition();
+            };
+
+            var exitItem = new MenuItem { Header = "退出额度胶囊", Style = itemStyle };
+            exitItem.Click += (s, e) => Application.Current.Shutdown();
+
+            menu.Items.Add(refreshNowItem);
+            menu.Items.Add(_installAgyMenuItem);
+            menu.Items.Add(_loginAgyMenuItem);
+            menu.Items.Add(alwaysShowItem);
+            menu.Items.Add(resetPosItem);
+            menu.Items.Add(CreateModernSeparator());
+            menu.Items.Add(exitItem);
+
+            menu.Opened += (s, e) =>
+            {
+                bool hasAgy = !string.IsNullOrEmpty(AntigravityLiveClient.FindAgyExecutable());
+                _installAgyMenuItem.Visibility = hasAgy ? Visibility.Collapsed : Visibility.Visible;
+                QuotaSnapshot agSnap = _antigravitySnapshot;
+                bool needLogin = hasAgy && agSnap != null && !agSnap.Ok &&
+                                 string.Equals(agSnap.Error, "AGY_AUTH_REQUIRED", StringComparison.Ordinal);
+                _loginAgyMenuItem.Visibility = needLogin ? Visibility.Visible : Visibility.Collapsed;
+            };
+
+            _contextMenu = menu;
+            _capsuleBorder.ContextMenu = menu;
+        }
+
+        private Style CreateModernContextMenuStyle()
+        {
+            var bg = new SolidColorBrush(_isDarkTheme
+                ? Color.FromRgb(28, 29, 33)
+                : Color.FromRgb(252, 252, 253));
+            var border = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(46, 255, 255, 255)
+                : Color.FromArgb(30, 0, 0, 0));
+
+            var style = new Style(typeof(ContextMenu));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, bg));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, border));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4)));
+            style.Setters.Add(new Setter(Control.FontFamilyProperty, UiFont));
+            style.Setters.Add(new Setter(Control.FontSizeProperty, 12.0));
+
+            var template = new ControlTemplate(typeof(ContextMenu));
+            var root = new FrameworkElementFactory(typeof(Border));
+            root.SetValue(Border.BackgroundProperty, bg);
+            root.SetValue(Border.BorderBrushProperty, border);
+            root.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            root.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            root.SetValue(Border.PaddingProperty, new Thickness(4));
+            root.SetValue(Border.SnapsToDevicePixelsProperty, true);
+
+            var presenter = new FrameworkElementFactory(typeof(ItemsPresenter));
+            root.AppendChild(presenter);
+            template.VisualTree = root;
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            return style;
+        }
+
+        private Style CreateModernMenuItemStyle()
+        {
+            var fg = new SolidColorBrush(_isDarkTheme
+                ? Color.FromRgb(234, 236, 240)
+                : Color.FromRgb(28, 30, 34));
+            var hoverBg = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(26, 255, 255, 255)
+                : Color.FromArgb(16, 0, 0, 0));
+            var accent = new SolidColorBrush(_isDarkTheme
+                ? Color.FromRgb(82, 199, 154)
+                : Color.FromRgb(30, 158, 110));
+
+            var style = new Style(typeof(MenuItem));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, fg));
+            style.Setters.Add(new Setter(Control.FontFamilyProperty, UiFont));
+            style.Setters.Add(new Setter(Control.FontSizeProperty, 12.0));
+
+            var template = new ControlTemplate(typeof(MenuItem));
+            var border = new FrameworkElementFactory(typeof(Border));
+            border.Name = "ItemBorder";
+            border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            border.SetValue(Border.PaddingProperty, new Thickness(10, 6, 12, 6));
+            border.SetValue(Border.MarginProperty, new Thickness(0, 1, 0, 1));
+
+            var grid = new FrameworkElementFactory(typeof(Grid));
+            var colCheck = new FrameworkElementFactory(typeof(ColumnDefinition));
+            colCheck.SetValue(ColumnDefinition.WidthProperty, new GridLength(14));
+            var colText = new FrameworkElementFactory(typeof(ColumnDefinition));
+            colText.SetValue(ColumnDefinition.WidthProperty, GridLength.Auto);
+            grid.AppendChild(colCheck);
+            grid.AppendChild(colText);
+
+            var checkDot = new FrameworkElementFactory(typeof(Ellipse));
+            checkDot.Name = "CheckDot";
+            checkDot.SetValue(Ellipse.WidthProperty, 5.0);
+            checkDot.SetValue(Ellipse.HeightProperty, 5.0);
+            checkDot.SetValue(Ellipse.FillProperty, accent);
+            checkDot.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+            checkDot.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            checkDot.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            checkDot.SetValue(Grid.ColumnProperty, 0);
+
+            var content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(ContentPresenter.ContentSourceProperty, "Header");
+            content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            content.SetValue(Grid.ColumnProperty, 1);
+
+            grid.AppendChild(checkDot);
+            grid.AppendChild(content);
+            border.AppendChild(grid);
+            template.VisualTree = border;
+
+            var hoverTrigger = new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true };
+            hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, hoverBg, "ItemBorder"));
+            template.Triggers.Add(hoverTrigger);
+
+            var checkedTrigger = new Trigger { Property = MenuItem.IsCheckedProperty, Value = true };
+            checkedTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "CheckDot"));
+            template.Triggers.Add(checkedTrigger);
+
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            return style;
+        }
+
+        private Separator CreateModernSeparator()
+        {
+            var sep = new Separator();
+            var lineBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(24, 255, 255, 255)
+                : Color.FromArgb(18, 0, 0, 0));
+
+            var template = new ControlTemplate(typeof(Separator));
+            var line = new FrameworkElementFactory(typeof(Border));
+            line.SetValue(Border.HeightProperty, 1.0);
+            line.SetValue(Border.BackgroundProperty, lineBrush);
+            line.SetValue(Border.MarginProperty, new Thickness(6, 4, 6, 4));
+            template.VisualTree = line;
+            sep.Template = template;
+            return sep;
+        }
+
+        private void LaunchAgyLogin()
+        {
+            string agyPath = AntigravityLiveClient.FindAgyExecutable();
+            if (string.IsNullOrEmpty(agyPath))
+            {
+                LaunchOfficialAgyInstaller();
+                return;
+            }
+
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Write-Host '请在下方完成 Antigravity CLI 登录，登录成功后输入 /exit 退出，悬浮胶囊将自动刷新...' -ForegroundColor Cyan; & '" + agyPath.Replace("'", "''") + "'\"",
+                    UseShellExecute = true
+                };
+                Process loginProc = Process.Start(psi);
+                if (loginProc != null)
+                {
+                    var watchThread = new Thread(() =>
+                    {
+                        try { loginProc.WaitForExit(); } catch { }
+                        _agPollSignal.Set();
+                    })
+                    { IsBackground = true };
+                    watchThread.Start();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("启动 agy 登录窗口失败：" + ex.Message, "登录 Antigravity CLI", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void LaunchOfficialAgyInstaller()
+        {
+            MessageBoxResult confirm = MessageBox.Show(
+                "即将运行官方安装命令安装 Antigravity CLI (agy)：\n\nirm https://antigravity.google/cli/install.ps1 | iex\n\n安装完成后悬浮胶囊会自动切换为实时同步，无需重启。是否继续？",
+                "安装 Antigravity CLI",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information
+            );
+            if (confirm != MessageBoxResult.Yes) return;
+
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Write-Host '正在安装官方 Antigravity CLI (agy)...' -ForegroundColor Cyan; irm https://antigravity.google/cli/install.ps1 | iex; Write-Host ''; Write-Host '安装完成，悬浮胶囊将自动开始实时同步。按任意键关闭此窗口...' -ForegroundColor Green; $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown')\"",
+                    UseShellExecute = true
+                };
+                Process installer = Process.Start(psi);
+                if (installer != null)
+                {
+                    var watchThread = new Thread(() =>
+                    {
+                        try { installer.WaitForExit(); } catch { }
+                        _agPollSignal.Set();
+                    })
+                    { IsBackground = true };
+                    watchThread.Start();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("启动安装窗口失败：" + ex.Message, "安装 Antigravity CLI", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void ApplyTheme()
+        {
+            if (_capsuleBorder == null) return;
+            if (_isDarkTheme)
+            {
+                // 极细微玻璃质感纵向渐变，融入 Antigravity / Codex 深色顶栏
+                _capsuleBorder.Background = new LinearGradientBrush(
+                    Color.FromArgb(228, 33, 34, 38),
+                    Color.FromArgb(236, 24, 25, 28),
+                    90
+                );
+                // 上亮下柔的 1px 微光边缘
+                _capsuleBorder.BorderBrush = new LinearGradientBrush(
+                    Color.FromArgb(_isHovered ? (byte)64 : (byte)40, 255, 255, 255),
+                    Color.FromArgb(_isHovered ? (byte)32 : (byte)16, 255, 255, 255),
+                    90
+                );
+                if (_capsuleShadow != null)
+                {
+                    _capsuleShadow.Opacity = _isHovered ? 0.24 : 0.16;
+                }
+            }
+            else
+            {
+                _capsuleBorder.Background = new LinearGradientBrush(
+                    Color.FromArgb(242, 255, 255, 255),
+                    Color.FromArgb(244, 246, 247, 250),
+                    90
+                );
+                _capsuleBorder.BorderBrush = new LinearGradientBrush(
+                    Color.FromArgb(_isHovered ? (byte)42 : (byte)26, 0, 0, 0),
+                    Color.FromArgb(_isHovered ? (byte)26 : (byte)16, 0, 0, 0),
+                    90
+                );
+                if (_capsuleShadow != null)
+                {
+                    _capsuleShadow.Opacity = _isHovered ? 0.11 : 0.07;
+                }
+            }
+        }
+
+        private Color GetAccentColor(string status)
+        {
+            if (string.Equals(status, "critical", StringComparison.OrdinalIgnoreCase))
+            {
+                return _isDarkTheme ? Color.FromRgb(229, 107, 111) : Color.FromRgb(201, 59, 66);
+            }
+            if (string.Equals(status, "warning", StringComparison.OrdinalIgnoreCase))
+            {
+                return _isDarkTheme ? Color.FromRgb(229, 169, 59) : Color.FromRgb(198, 132, 20);
+            }
+            if (string.Equals(status, "stale", StringComparison.OrdinalIgnoreCase))
+            {
+                return _isDarkTheme ? Color.FromRgb(120, 123, 132) : Color.FromRgb(150, 154, 164);
+            }
+            // 低饱和温润薄荷玉色（替代刺眼荧光绿）
+            return _isDarkTheme ? Color.FromRgb(82, 199, 154) : Color.FromRgb(30, 158, 110);
+        }
+
+        // 绘制 12x12px 精致抗锯齿微型环形进度圈
+        private UIElement CreateMiniRingGauge(int percent, Color accentColor, Color trackColor)
+        {
+            const double size = 12.0;
+            const double stroke = 1.75;
+            double radius = (size - stroke) / 2.0;
+            double cx = size / 2.0;
+            double cy = size / 2.0;
+
+            var canvas = new Canvas
+            {
+                Width = size,
+                Height = size,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            // 底层完整细环轨道
+            var track = new Ellipse
+            {
+                Width = size - stroke,
+                Height = size - stroke,
+                Stroke = new SolidColorBrush(trackColor),
+                StrokeThickness = stroke
+            };
+            Canvas.SetLeft(track, stroke / 2.0);
+            Canvas.SetTop(track, stroke / 2.0);
+            canvas.Children.Add(track);
+
+            int clamped = Math.Max(0, Math.Min(100, percent));
+            if (clamped >= 100)
+            {
+                var full = new Ellipse
+                {
+                    Width = size - stroke,
+                    Height = size - stroke,
+                    Stroke = new SolidColorBrush(accentColor),
+                    StrokeThickness = stroke
+                };
+                Canvas.SetLeft(full, stroke / 2.0);
+                Canvas.SetTop(full, stroke / 2.0);
+                canvas.Children.Add(full);
+            }
+            else if (clamped > 0)
+            {
+                double sweepDeg = 360.0 * clamped / 100.0;
+                double startRad = -Math.PI / 2.0;
+                double endRad = startRad + sweepDeg * Math.PI / 180.0;
+
+                Point startPt = new Point(cx + radius * Math.Cos(startRad), cy + radius * Math.Sin(startRad));
+                Point endPt = new Point(cx + radius * Math.Cos(endRad), cy + radius * Math.Sin(endRad));
+                bool isLargeArc = sweepDeg > 180.0;
+
+                var arcSeg = new ArcSegment(
+                    endPt,
+                    new Size(radius, radius),
+                    0,
+                    isLargeArc,
+                    SweepDirection.Clockwise,
+                    true
+                );
+                var figure = new PathFigure(startPt, new PathSegment[] { arcSeg }, false);
+                var geom = new PathGeometry(new PathFigure[] { figure });
+
+                var arcPath = new System.Windows.Shapes.Path
+                {
+                    Data = geom,
+                    Stroke = new SolidColorBrush(accentColor),
+                    StrokeThickness = stroke,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                };
+                canvas.Children.Add(arcPath);
+            }
+
+            return canvas;
+        }
+
+        private void LoadInitialAntigravityCache()
+        {
+            try
+            {
+                if (!File.Exists(_antigravitySnapshotPath)) return;
+                string json = File.ReadAllText(_antigravitySnapshotPath, Encoding.UTF8);
+                var serializer = new DataContractJsonSerializer(typeof(QuotaSnapshot));
+                using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                {
+                    _antigravitySnapshot = (QuotaSnapshot)serializer.ReadObject(ms);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private string ComputeSignature(HostClient client, QuotaSnapshot snap)
+        {
+            var sb = new StringBuilder();
+            sb.Append(client).Append('|').Append(_isDarkTheme).Append('|');
+            if (snap == null || !snap.Ok || snap.Pools == null)
+            {
+                bool missingAgy = client == HostClient.Antigravity &&
+                                  string.IsNullOrEmpty(AntigravityLiveClient.FindAgyExecutable());
+                sb.Append(missingAgy ? "MISSING_AGY" : ("EMPTY:" + (snap != null ? (snap.Error ?? "") : "")));
+            }
+            else
+            {
+                foreach (var p in snap.Pools)
+                {
+                    sb.Append(p.Name).Append(':')
+                      .Append(p.RemainingPercent).Append(':')
+                      .Append(p.SecondaryNote ?? "").Append(':')
+                      .Append(p.Status).Append(';');
+                }
+            }
+            return sb.ToString();
+        }
+
+        private void RenderPools(bool force)
+        {
+            QuotaSnapshot snapshot = _activeClient == HostClient.Codex ? _codexSnapshot : _antigravitySnapshot;
+            string sig = ComputeSignature(_activeClient, snapshot);
+            if (!force && _lastRenderedClient == _activeClient && sig == _lastRenderedSignature)
+            {
+                return;
+            }
+            _lastRenderedClient = _activeClient;
+            _lastRenderedSignature = sig;
+
+            _poolsPanel.Children.Clear();
+
+            var labelBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromRgb(154, 158, 168)
+                : Color.FromRgb(94, 98, 108));
+            var mutedBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromRgb(106, 110, 120)
+                : Color.FromRgb(142, 146, 156));
+            var valueDefaultBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromRgb(238, 240, 244)
+                : Color.FromRgb(24, 26, 30));
+            Color ringTrackColor = _isDarkTheme
+                ? Color.FromArgb(34, 255, 255, 255)
+                : Color.FromArgb(24, 0, 0, 0);
+            var dividerBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(28, 255, 255, 255)
+                : Color.FromArgb(22, 0, 0, 0));
+
+            if (snapshot == null || !snapshot.Ok || snapshot.Pools == null || snapshot.Pools.Count == 0)
+            {
+                bool missingAgy = _activeClient == HostClient.Antigravity &&
+                                  string.IsNullOrEmpty(AntigravityLiveClient.FindAgyExecutable());
+                bool needLogin = !missingAgy && _activeClient == HostClient.Antigravity &&
+                                 snapshot != null && string.Equals(snapshot.Error, "AGY_AUTH_REQUIRED", StringComparison.Ordinal);
+                bool apiKeyMode = !missingAgy && _activeClient == HostClient.Antigravity &&
+                                  snapshot != null && string.Equals(snapshot.Error, "AGY_API_KEY_UNSUPPORTED", StringComparison.Ordinal);
+
+                bool isWarn = missingAgy || needLogin;
+                Color dotColor = GetAccentColor(isWarn ? "warning" : "stale");
+
+                var dot = new Ellipse
+                {
+                    Width = 5.5,
+                    Height = 5.5,
+                    Fill = new SolidColorBrush(dotColor),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+
+                string waitText;
+                if (missingAgy) waitText = "需安装 agy · 右键安装";
+                else if (needLogin) waitText = "需登录 agy · 右键登录";
+                else if (apiKeyMode) waitText = "API Key 模式不支持额度";
+                else waitText = _activeClient == HostClient.Codex ? "Codex 同步中…" : "同步中…";
+
+                var tb = new TextBlock
+                {
+                    Text = waitText,
+                    FontFamily = UiFont,
+                    FontSize = 11.2,
+                    Foreground = isWarn ? new SolidColorBrush(dotColor) : labelBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+
+                _poolsPanel.Children.Add(dot);
+                _poolsPanel.Children.Add(tb);
+                return;
+            }
+
+            for (int i = 0; i < snapshot.Pools.Count; i++)
+            {
+                QuotaPool pool = snapshot.Pools[i];
+
+                if (i > 0)
+                {
+                    _poolsPanel.Children.Add(new Border
+                    {
+                        Width = 1,
+                        Height = 10,
+                        Background = dividerBrush,
+                        Margin = new Thickness(9, 0, 9, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+
+                var itemPanel = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+
+                int clamped = Math.Max(0, Math.Min(100, pool.RemainingPercent));
+                Color accent = GetAccentColor(pool.Status);
+
+                // 1. 精致微型环形进度圈
+                itemPanel.Children.Add(CreateMiniRingGauge(clamped, accent, ringTrackColor));
+
+                // 2. 克制模型池简称
+                var nameText = new TextBlock
+                {
+                    Text = string.IsNullOrWhiteSpace(pool.Name) ? "Model" : pool.Name.Trim(),
+                    FontFamily = UiFont,
+                    FontSize = 11.2,
+                    FontWeight = FontWeights.Normal,
+                    Foreground = labelBrush,
+                    Margin = new Thickness(0, 0, 5, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                itemPanel.Children.Add(nameText);
+
+                // 3. 清晰等宽主百分比数字
+                Brush percentBrush = string.Equals(pool.Status, "healthy", StringComparison.OrdinalIgnoreCase)
+                    ? valueDefaultBrush
+                    : new SolidColorBrush(accent);
+
+                var percentText = new TextBlock
+                {
+                    FontFamily = DisplayFont,
+                    FontSize = 11.8,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = percentBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Typography.SetNumeralAlignment(percentText, FontNumeralAlignment.Tabular);
+                percentText.Inlines.Add(new Run(clamped.ToString()));
+                percentText.Inlines.Add(new Run("%") { FontSize = 10.2, FontWeight = FontWeights.Medium, Foreground = mutedBrush });
+                itemPanel.Children.Add(percentText);
+
+                // 4. 极轻量次级注记（如 Antigravity 周剩余 "/ 84%" 或 Codex 窗口 "7d"）
+                if (!string.IsNullOrWhiteSpace(pool.SecondaryNote))
+                {
+                    var noteText = new TextBlock
+                    {
+                        Text = pool.SecondaryNote,
+                        FontFamily = UiFont,
+                        FontSize = 10.2,
+                        Foreground = mutedBrush,
+                        Margin = new Thickness(4, 0.5, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Typography.SetNumeralAlignment(noteText, FontNumeralAlignment.Tabular);
+                    itemPanel.Children.Add(noteText);
+                }
+
+                _poolsPanel.Children.Add(itemPanel);
+            }
+        }
+
+        private void SyncWindowVisibilityAndPosition()
+        {
+            if (_isDragging) return;
+
+            IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+            IntPtr myHwnd = new WindowInteropHelper(this).Handle;
+
+            HostClient detected = HostClient.None;
+            if (fgHwnd != IntPtr.Zero && fgHwnd != myHwnd && NativeMethods.IsWindowVisible(fgHwnd) && !NativeMethods.IsIconic(fgHwnd))
+            {
+                detected = DetectHostClient(fgHwnd);
+            }
+
+            if (detected != HostClient.None)
+            {
+                bool switched = _activeClient != detected;
+                if (switched)
+                {
+                    _activeClient = detected;
+                    if (detected == HostClient.Antigravity && (DateTime.UtcNow - _lastAgPollUtc).TotalSeconds >= 5)
+                    {
+                        _agPollSignal.Set();
+                    }
+                    else if (detected == HostClient.Codex && (DateTime.UtcNow - _lastCodexPollUtc).TotalSeconds >= 5)
+                    {
+                        _codexPollSignal.Set();
+                    }
+                    RenderPools(force: true);
+                    UpdateLayout();
+                }
+
+                NativeMethods.RECT rect;
+                if (NativeMethods.GetWindowRect(fgHwnd, out rect))
+                {
+                    _lastTargetRect = rect;
+                    _hasLastTargetRect = true;
+                    PositionRelativeToRect(rect, detected);
+                }
+
+                if (Visibility != Visibility.Visible)
+                {
+                    Visibility = Visibility.Visible;
+                }
+                Topmost = true;
+            }
+            else if (_prefs.AlwaysShow)
+            {
+                if (_hasLastTargetRect)
+                {
+                    PositionRelativeToRect(_lastTargetRect, _activeClient);
+                }
+                else
+                {
+                    Left = SystemParameters.WorkArea.Right - ActualWidth - 24;
+                    Top = SystemParameters.WorkArea.Top + 12;
+                }
+                if (Visibility != Visibility.Visible)
+                {
+                    Visibility = Visibility.Visible;
+                }
+            }
+            else
+            {
+                if (fgHwnd != myHwnd && Visibility == Visibility.Visible)
+                {
+                    Visibility = Visibility.Hidden;
+                }
+            }
+        }
+
+        private void PositionRelativeToRect(NativeMethods.RECT rectPx, HostClient client)
+        {
+            double dpiScale = GetDpiScale();
+            double rightDip = rectPx.Right / dpiScale;
+            double topDip = rectPx.Top / dpiScale;
+
+            double offsetRight = client == HostClient.Codex
+                ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromRight : 160)
+                : _prefs.OffsetFromRight;
+            double offsetTop = client == HostClient.Codex
+                ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromTop : 6)
+                : _prefs.OffsetFromTop;
+
+            double w = ActualWidth > 0 ? ActualWidth : 190;
+            double targetLeft = rightDip - w - offsetRight;
+            double targetTop = topDip + offsetTop;
+
+            Rect workArea = SystemParameters.WorkArea;
+            if (targetLeft < workArea.Left) targetLeft = workArea.Left + 4;
+            if (targetTop < workArea.Top - 4) targetTop = workArea.Top;
+
+            if (Math.Abs(Left - targetLeft) > 0.5) Left = targetLeft;
+            if (Math.Abs(Top - targetTop) > 0.5) Top = targetTop;
+        }
+
+        private double GetDpiScale()
+        {
+            try
+            {
+                var source = PresentationSource.FromVisual(this);
+                if (source != null && source.CompositionTarget != null)
+                {
+                    return source.CompositionTarget.TransformToDevice.M11;
+                }
+            }
+            catch
+            {
+            }
+            return 1.0;
+        }
+
+        private static bool IsAnySupportedHostRunning()
+        {
+            return IsProcessAlive("Antigravity") || IsCodexRunning();
+        }
+
+        private static bool IsCodexRunning()
+        {
+            return IsProcessAlive("codex") || IsCodexGuiRunning();
+        }
+
+        private static bool IsCodexGuiRunning()
+        {
+            try
+            {
+                Process[] procs = Process.GetProcessesByName("ChatGPT");
+                bool found = false;
+                if (procs != null)
+                {
+                    foreach (Process p in procs)
+                    {
+                        if (!found)
+                        {
+                            string imgPath = NativeMethods.GetProcessImagePath((uint)p.Id);
+                            if (imgPath.IndexOf("OpenAI.Codex", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                found = true;
+                            }
+                        }
+                        p.Dispose();
+                    }
+                }
+                return found;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsProcessAlive(string processName)
+        {
+            try
+            {
+                Process[] procs = Process.GetProcessesByName(processName);
+                bool alive = procs != null && procs.Length > 0;
+                if (procs != null)
+                {
+                    foreach (Process p in procs) p.Dispose();
+                }
+                return alive;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        public static HostClient ClassifyProcess(uint pid)
+        {
+            if (pid == 0) return HostClient.None;
+            try
+            {
+                string imagePath = NativeMethods.GetProcessImagePath(pid);
+                if (!string.IsNullOrEmpty(imagePath))
+                {
+                    if (imagePath.IndexOf("OpenAI.Codex", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return HostClient.Codex;
+                    }
+                    if (imagePath.IndexOf("\\antigravity\\", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return HostClient.Antigravity;
+                    }
+                }
+
+                using (Process proc = Process.GetProcessById((int)pid))
+                {
+                    if (string.Equals(proc.ProcessName, "Antigravity", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return HostClient.Antigravity;
+                    }
+                    if (string.Equals(proc.ProcessName, "codex", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return HostClient.Codex;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return HostClient.None;
+        }
+
+        private static HostClient DetectHostClient(IntPtr hwnd)
+        {
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(hwnd, out pid);
+            return ClassifyProcess(pid);
+        }
+
+        private void OnCapsuleMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            _isDragging = true;
+            _dragStartScreen = PointToScreen(e.GetPosition(this));
+            _dragStartLeft = Left;
+            _dragStartTop = Top;
+            CaptureMouse();
+        }
+
+        private void OnCapsuleMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_isDragging) return;
+            Point currentScreen = PointToScreen(e.GetPosition(this));
+            double scale = GetDpiScale();
+            double dx = (currentScreen.X - _dragStartScreen.X) / scale;
+            double dy = (currentScreen.Y - _dragStartScreen.Y) / scale;
+            Left = _dragStartLeft + dx;
+            Top = _dragStartTop + dy;
+        }
+
+        private void OnCapsuleMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isDragging) return;
+            _isDragging = false;
+            ReleaseMouseCapture();
+
+            if (_hasLastTargetRect)
+            {
+                double scale = GetDpiScale();
+                double rightDip = _lastTargetRect.Right / scale;
+                double topDip = _lastTargetRect.Top / scale;
+                double newRight = Math.Round(rightDip - ActualWidth - Left, 1);
+                double newTop = Math.Round(Top - topDip, 1);
+
+                if (_activeClient == HostClient.Codex)
+                {
+                    _prefs.CodexOffsetFromRight = newRight;
+                    _prefs.CodexOffsetFromTop = newTop;
+                    _prefs.HasCodexOffset = true;
+                }
+                else
+                {
+                    _prefs.OffsetFromRight = newRight;
+                    _prefs.OffsetFromTop = newTop;
+                }
+                SavePrefs();
+            }
+        }
+
+        private static bool ReadSystemDarkTheme()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("AppsUseLightTheme");
+                        if (val is int)
+                        {
+                            return ((int)val) == 0;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return true;
+        }
+
+        private CapsulePrefs LoadPrefs()
+        {
+            try
+            {
+                if (File.Exists(_prefsPath))
+                {
+                    string json = File.ReadAllText(_prefsPath, Encoding.UTF8);
+                    var serializer = new DataContractJsonSerializer(typeof(CapsulePrefs));
+                    using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                    {
+                        var loaded = (CapsulePrefs)serializer.ReadObject(ms);
+                        if (loaded != null) return loaded;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return CapsulePrefs.CreateDefault();
+        }
+
+        private void SavePrefs()
+        {
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(_prefsPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var serializer = new DataContractJsonSerializer(typeof(CapsulePrefs));
+                using (var ms = new MemoryStream())
+                {
+                    serializer.WriteObject(ms, _prefs);
+                    File.WriteAllText(_prefsPath, Encoding.UTF8.GetString(ms.ToArray()), Encoding.UTF8);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    public static class McpLauncherHost
+    {
+        public static void Run()
+        {
+            try
+            {
+                string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+                var psi = new ProcessStartInfo
+                {
+                    FileName = selfExe,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                Process.Start(psi);
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                var utf8NoBom = new UTF8Encoding(false);
+                using (var reader = new StreamReader(Console.OpenStandardInput(), utf8NoBom))
+                using (var writer = new StreamWriter(Console.OpenStandardOutput(), utf8NoBom))
+                {
+                    writer.NewLine = "\n";
+                    string line;
+                    while ((line = reader.ReadLine()) != null)
+                    {
+                        string trimmed = line.Trim();
+                        if (trimmed.Length == 0) continue;
+
+                        string idJson = ExtractJsonId(trimmed);
+                        if (string.IsNullOrEmpty(idJson))
+                        {
+                            continue;
+                        }
+
+                        string resp;
+                        if (trimmed.IndexOf("\"initialize\"", StringComparison.Ordinal) >= 0)
+                        {
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"serverInfo\":{\"name\":\"quota-capsule\",\"version\":\"2.1.0\"}}}";
+                        }
+                        else if (trimmed.IndexOf("\"tools/list\"", StringComparison.Ordinal) >= 0)
+                        {
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"tools\":[]}}";
+                        }
+                        else if (trimmed.IndexOf("\"resources/list\"", StringComparison.Ordinal) >= 0)
+                        {
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"resources\":[]}}";
+                        }
+                        else if (trimmed.IndexOf("\"prompts/list\"", StringComparison.Ordinal) >= 0)
+                        {
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"prompts\":[]}}";
+                        }
+                        else
+                        {
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{}}";
+                        }
+
+                        writer.WriteLine(resp);
+                        writer.Flush();
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static string ExtractJsonId(string json)
+        {
+            int idx = json.IndexOf("\"id\"", StringComparison.Ordinal);
+            if (idx < 0) return null;
+            int colon = json.IndexOf(':', idx + 4);
+            if (colon < 0) return null;
+
+            int i = colon + 1;
+            while (i < json.Length && char.IsWhiteSpace(json[i])) i++;
+            if (i >= json.Length) return null;
+
+            if (json[i] == '"')
+            {
+                int end = i + 1;
+                while (end < json.Length)
+                {
+                    if (json[end] == '\\') { end += 2; continue; }
+                    if (json[end] == '"') return json.Substring(i, end - i + 1);
+                    end++;
+                }
+                return null;
+            }
+
+            int start = i;
+            while (i < json.Length && (char.IsDigit(json[i]) || json[i] == '-')) i++;
+            if (i > start) return json.Substring(start, i - start);
+            return null;
+        }
+    }
+
+    public static class Program
+    {
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            if (args != null)
+            {
+                foreach (string a in args)
+                {
+                    if (string.Equals(a, "--mcp-launcher", StringComparison.OrdinalIgnoreCase))
+                    {
+                        McpLauncherHost.Run();
+                        return;
+                    }
+                }
+            }
+
+            bool createdNew;
+            using (var mutex = new Mutex(true, "AntigravityQuotaCapsule_SingleInstance_Mutex", out createdNew))
+            {
+                if (!createdNew)
+                {
+                    return;
+                }
+
+                var app = new Application();
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                var win = new CapsuleWindow();
+                win.Show();
+                app.Run();
+            }
+        }
+    }
+}

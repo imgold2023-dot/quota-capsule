@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "quota": {
+      "command": "${PLUGIN_ROOT}/bin/QuotaCapsule.exe",
+      "args": ["--mcp-launcher"]
+    }
+  }
+}
