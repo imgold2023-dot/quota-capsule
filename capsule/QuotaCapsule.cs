@@ -220,7 +220,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.3.1";
+        public const string CurrentVersion = "2.4.0";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -1159,8 +1159,8 @@ namespace AntigravityQuotaCapsule
 
         private volatile QuotaSnapshot _antigravitySnapshot;
         private volatile QuotaSnapshot _codexSnapshot;
-        private volatile UpdateCheckResult _availableUpdate;
         private volatile bool _isUpdating = false;
+        private string _lastAttemptedUpdateVersion = "";
         private HostClient _activeClient = HostClient.Antigravity;
         private HostClient _lastRenderedClient = HostClient.None;
         private string _lastRenderedSignature = "";
@@ -1332,11 +1332,23 @@ namespace AntigravityQuotaCapsule
 
                 while (!_stopBackground)
                 {
-                    UpdateCheckResult res = UpdateChecker.CheckLatestRelease();
-                    if (res != null && res.Ok && res.HasUpdate)
+                    try
                     {
-                        _availableUpdate = res;
-                        Dispatcher.BeginInvoke(new Action(() => RenderPools(force: true)));
+                        if (!_isUpdating)
+                        {
+                            UpdateCheckResult res = UpdateChecker.CheckLatestRelease();
+                            if (res != null && res.Ok && res.HasUpdate &&
+                                !string.IsNullOrEmpty(res.DownloadUrl) &&
+                                !string.Equals(res.LatestVersion, _lastAttemptedUpdateVersion, StringComparison.OrdinalIgnoreCase))
+                            {
+                                _lastAttemptedUpdateVersion = res.LatestVersion;
+                                ApplyUpdateSilently(res);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // 静默忽略网络异常，绝不弹窗打扰
                     }
 
                     // 每 6 小时静默检查一次
@@ -1348,9 +1360,39 @@ namespace AntigravityQuotaCapsule
             })
             {
                 IsBackground = true,
-                Name = "QuotaCapsuleUpdateChecker"
+                Name = "QuotaCapsuleSilentUpdater"
             };
             thread.Start();
+        }
+
+        // 全程零弹窗、零确认的无感静默下载校验与原地重启
+        private void ApplyUpdateSilently(UpdateCheckResult upd)
+        {
+            if (_isUpdating) return;
+            _isUpdating = true;
+            try
+            {
+                // 若用户此刻正在拖拽调整位置，稍等松手后再无缝切换
+                int waitCount = 0;
+                while (_isDragging && waitCount < 30 && !_stopBackground)
+                {
+                    Thread.Sleep(200);
+                    waitCount++;
+                }
+
+                string err = UpdateChecker.DownloadAndApplyUpdate(upd);
+                if (string.IsNullOrEmpty(err))
+                {
+                    Dispatcher.BeginInvoke(new Action(() => Application.Current.Shutdown()));
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _isUpdating = false;
+            }
         }
 
         private void OnWindowClosed(object sender, EventArgs e)
@@ -1506,20 +1548,14 @@ namespace AntigravityQuotaCapsule
                                  string.Equals(agSnap.Error, "AGY_AUTH_REQUIRED", StringComparison.Ordinal);
                 _loginAgyMenuItem.Visibility = needLogin ? Visibility.Visible : Visibility.Collapsed;
 
-                UpdateCheckResult upd = _availableUpdate;
                 if (_isUpdating)
                 {
-                    _updateMenuItem.Header = "正在下载并安装更新…";
+                    _updateMenuItem.Header = "正在静默更新中…";
                     _updateMenuItem.IsEnabled = false;
-                }
-                else if (upd != null && upd.HasUpdate)
-                {
-                    _updateMenuItem.Header = "更新到 v" + upd.LatestVersion + "（发现新版本）";
-                    _updateMenuItem.IsEnabled = true;
                 }
                 else
                 {
-                    _updateMenuItem.Header = "检查更新（当前 v" + UpdateChecker.CurrentVersion + "）";
+                    _updateMenuItem.Header = "检查更新（v" + UpdateChecker.CurrentVersion + "）";
                     _updateMenuItem.IsEnabled = true;
                 }
             };
@@ -1531,60 +1567,35 @@ namespace AntigravityQuotaCapsule
         private void HandleUpdateMenuClick()
         {
             if (_isUpdating) return;
-            UpdateCheckResult cached = _availableUpdate;
-            if (cached != null && cached.HasUpdate)
-            {
-                PromptAndInstallUpdate(cached);
-                return;
-            }
-
             _isUpdating = true;
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                UpdateCheckResult res = UpdateChecker.CheckLatestRelease();
-                _isUpdating = false;
-                Dispatcher.BeginInvoke(new Action(() =>
+                try
                 {
-                    if (!res.Ok)
+                    UpdateCheckResult res = UpdateChecker.CheckLatestRelease();
+                    if (res != null && res.Ok && res.HasUpdate && !string.IsNullOrEmpty(res.DownloadUrl))
                     {
-                        MessageBox.Show("检查更新失败：" + res.Error, "Quota Capsule 更新", MessageBoxButton.OK, MessageBoxImage.Warning);
-                        return;
+                        // 发现新版本直接无感静默下载并无缝重启，不再弹窗确认
+                        string err = UpdateChecker.DownloadAndApplyUpdate(res);
+                        if (string.IsNullOrEmpty(err))
+                        {
+                            Dispatcher.BeginInvoke(new Action(() => Application.Current.Shutdown()));
+                            return;
+                        }
                     }
-                    if (!res.HasUpdate)
+                    else if (res != null && res.Ok && !res.HasUpdate)
                     {
-                        MessageBox.Show("当前已是最新版本（v" + UpdateChecker.CurrentVersion + "）。", "Quota Capsule 更新", MessageBoxButton.OK, MessageBoxImage.Information);
-                        return;
+                        Dispatcher.BeginInvoke(new Action(() =>
+                            MessageBox.Show("当前已是最新版本（v" + UpdateChecker.CurrentVersion + "）。", "Quota Capsule", MessageBoxButton.OK, MessageBoxImage.Information)));
                     }
-                    _availableUpdate = res;
-                    RenderPools(force: true);
-                    PromptAndInstallUpdate(res);
-                }));
-            });
-        }
-
-        private void PromptAndInstallUpdate(UpdateCheckResult upd)
-        {
-            string msg = "发现新版本 v" + upd.LatestVersion + "（当前 v" + UpdateChecker.CurrentVersion + "）。\n\n是否立即从 GitHub 下载并自动完成原地更新与重启？";
-            if (MessageBox.Show(msg, "Quota Capsule 远程更新", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            _isUpdating = true;
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                string err = UpdateChecker.DownloadAndApplyUpdate(upd);
-                Dispatcher.BeginInvoke(new Action(() =>
+                }
+                catch
+                {
+                }
+                finally
                 {
                     _isUpdating = false;
-                    if (!string.IsNullOrEmpty(err))
-                    {
-                        MessageBox.Show(err, "Quota Capsule 远程更新", MessageBoxButton.OK, MessageBoxImage.Warning);
-                        return;
-                    }
-                    // 外部替换脚本已启动，优雅退出自身等待自动拉起新版
-                    Application.Current.Shutdown();
-                }));
+                }
             });
         }
 
@@ -1923,9 +1934,7 @@ namespace AntigravityQuotaCapsule
         private string ComputeSignature(HostClient client, QuotaSnapshot snap)
         {
             var sb = new StringBuilder();
-            UpdateCheckResult upd = _availableUpdate;
-            sb.Append(client).Append('|').Append(_isDarkTheme).Append('|')
-              .Append(upd != null && upd.HasUpdate ? upd.LatestVersion : "").Append('|');
+            sb.Append(client).Append('|').Append(_isDarkTheme).Append('|');
             if (snap == null || !snap.Ok || snap.Pools == null)
             {
                 bool missingAgy = client == HostClient.Antigravity &&
@@ -2136,24 +2145,6 @@ namespace AntigravityQuotaCapsule
                 col.Children.Add(row);
                 col.Children.Add(underlineTrack);
                 _poolsPanel.Children.Add(col);
-            }
-
-            // 发现新版本时，在最右侧以极克制的微标提示（不破坏极简美感，点击或右键即可一键更新）
-            UpdateCheckResult avail = _availableUpdate;
-            if (avail != null && avail.HasUpdate)
-            {
-                var badge = new TextBlock
-                {
-                    Text = "↑",
-                    FontFamily = UiFont,
-                    FontSize = 10.5,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = new SolidColorBrush(_isDarkTheme ? Color.FromRgb(108, 178, 255) : Color.FromRgb(37, 99, 235)),
-                    Margin = new Thickness(7, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = "发现新版本 v" + avail.LatestVersion + "，右键一键更新"
-                };
-                _poolsPanel.Children.Add(badge);
             }
         }
 
