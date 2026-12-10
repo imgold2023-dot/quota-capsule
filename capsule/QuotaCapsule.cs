@@ -221,7 +221,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.6.0";
+        public const string CurrentVersion = "2.6.1";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -2207,6 +2207,18 @@ namespace AntigravityQuotaCapsule
                     _updateMenuItem.IsEnabled = true;
                 }
 
+                // 主动确保右键菜单 Popup 位于飘窗上方（防止被 HWND_TOPMOST 飘窗穿透遮挡）
+                var menuSrc = PresentationSource.FromVisual(menu) as HwndSource;
+                if (menuSrc != null && menuSrc.Handle != IntPtr.Zero)
+                {
+                    NativeMethods.SetWindowPos(
+                        menuSrc.Handle,
+                        NativeMethods.HWND_TOPMOST,
+                        0, 0, 0, 0,
+                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
+                    );
+                }
+
                 // 右键菜单打开时挂载临时鼠标监听，点击菜单外任意位置立刻关闭
                 InstallMenuDismissHook();
             };
@@ -3145,6 +3157,7 @@ namespace AntigravityQuotaCapsule
         private void SyncWindowVisibilityAndPosition()
         {
             if (_isDragging || _isSnapAnimating) return;
+            bool isMenuOpen = _contextMenu != null && _contextMenu.IsOpen;
 
             IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
             IntPtr myHwnd = new WindowInteropHelper(this).Handle;
@@ -3188,7 +3201,7 @@ namespace AntigravityQuotaCapsule
 
                     // 实时采样目标窗口顶栏真实亮度，防止 Windows 浅色主题下在深色客户端里黑字隐身
                     bool? sampledDark = NativeMethods.SampleWindowHeaderIsDark(rect);
-                    if (sampledDark.HasValue && sampledDark.Value != _isDarkTheme)
+                    if (!isMenuOpen && sampledDark.HasValue && sampledDark.Value != _isDarkTheme)
                     {
                         _isDarkTheme = sampledDark.Value;
                         ApplyTheme();
@@ -3201,13 +3214,16 @@ namespace AntigravityQuotaCapsule
                 {
                     Visibility = Visibility.Visible;
                 }
-                Topmost = true;
-                NativeMethods.SetWindowPos(
-                    myHwnd,
-                    NativeMethods.HWND_TOPMOST,
-                    0, 0, 0, 0,
-                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
-                );
+                if (!isMenuOpen)
+                {
+                    Topmost = true;
+                    NativeMethods.SetWindowPos(
+                        myHwnd,
+                        NativeMethods.HWND_TOPMOST,
+                        0, 0, 0, 0,
+                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
+                    );
+                }
             }
             else if (_prefs.AlwaysShow)
             {
