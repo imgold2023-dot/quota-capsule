@@ -485,6 +485,12 @@ namespace AntigravityQuotaCapsule
         [DataMember(Name = "visualStyle")]
         public string VisualStyle { get; set; }
 
+        [DataMember(Name = "dockEdge")]
+        public string DockEdgeName { get; set; }
+
+        [DataMember(Name = "codexDockEdge")]
+        public string CodexDockEdgeName { get; set; }
+
         public static CapsulePrefs CreateDefault()
         {
             return new CapsulePrefs
@@ -495,7 +501,9 @@ namespace AntigravityQuotaCapsule
                 CodexOffsetFromTop = 6,
                 HasCodexOffset = true,
                 AlwaysShow = false,
-                VisualStyle = "ghost"
+                VisualStyle = "ghost",
+                DockEdgeName = "Top",
+                CodexDockEdgeName = "Top"
             };
         }
     }
@@ -1256,17 +1264,16 @@ namespace AntigravityQuotaCapsule
         Bottom
     }
 
-    // 独立透明无焦点液态动效层：仅在拖拽接近边缘及吸附融合涟漪期间显示，鼠标完全穿透
+    // 独立透明无焦点液态吸附光丝层：极简克制，仅在拖拽进入边缘吸附区及触边融合瞬间显示，鼠标完全穿透
     public sealed class LiquidDockOverlay : Window
     {
         private readonly Canvas _canvas;
-        private readonly System.Windows.Shapes.Path _bridgePath;
-        private readonly System.Windows.Shapes.Path _bridgeHighlight;
-        private readonly Ellipse _edgeGlow;
-        private readonly Ellipse _rippleOuter;
-        private readonly Ellipse _rippleInner;
-        private bool _isPlayingRipple = false;
-        private int _rippleGeneration = 0;
+        private readonly Border _guidePill;
+        private readonly Border _guideCore;
+        private readonly Border _mergeWave;
+        private readonly Border _mergeCore;
+        private bool _isPlayingMerge = false;
+        private int _mergeGen = 0;
 
         public LiquidDockOverlay()
         {
@@ -1288,51 +1295,44 @@ namespace AntigravityQuotaCapsule
                 ClipToBounds = true
             };
 
-            _edgeGlow = new Ellipse
+            // 预吸附极细柔和底光丝（2.5px）
+            _guidePill = new Border
             {
+                CornerRadius = new CornerRadius(2),
                 IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed,
-                Effect = new BlurEffect { Radius = 12 }
+                Effect = new BlurEffect { Radius = 5.5 }
             };
 
-            _bridgePath = new System.Windows.Shapes.Path
+            // 预吸附锐利液态高光芯（1.5px）
+            _guideCore = new Border
             {
+                CornerRadius = new CornerRadius(1),
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+
+            // 触边融合展开的液态柔光水线
+            _mergeWave = new Border
+            {
+                CornerRadius = new CornerRadius(2),
                 IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed,
-                Effect = new BlurEffect { Radius = 2.8 }
+                Effect = new BlurEffect { Radius = 6.0 }
             };
 
-            _bridgeHighlight = new System.Windows.Shapes.Path
+            // 触边融合瞬间的高亮核心细丝
+            _mergeCore = new Border
             {
+                CornerRadius = new CornerRadius(1),
                 IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed,
-                StrokeThickness = 1.1,
-                Effect = new BlurEffect { Radius = 1.2 }
+                Visibility = Visibility.Collapsed
             };
 
-            _rippleOuter = new Ellipse
-            {
-                IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed,
-                Fill = Brushes.Transparent,
-                StrokeThickness = 2.2,
-                Effect = new BlurEffect { Radius = 4.5 }
-            };
-
-            _rippleInner = new Ellipse
-            {
-                IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed,
-                Fill = Brushes.Transparent,
-                StrokeThickness = 1.3,
-                Effect = new BlurEffect { Radius = 1.4 }
-            };
-
-            _canvas.Children.Add(_edgeGlow);
-            _canvas.Children.Add(_bridgePath);
-            _canvas.Children.Add(_bridgeHighlight);
-            _canvas.Children.Add(_rippleOuter);
-            _canvas.Children.Add(_rippleInner);
+            _canvas.Children.Add(_guidePill);
+            _canvas.Children.Add(_guideCore);
+            _canvas.Children.Add(_mergeWave);
+            _canvas.Children.Add(_mergeCore);
             Content = _canvas;
 
             SourceInitialized += OnOverlaySourceInitialized;
@@ -1372,205 +1372,70 @@ namespace AntigravityQuotaCapsule
             }
         }
 
-        // 实时绘制水滴表面张力液桥（双侧内凹三次贝塞尔弯月面）
-        public void UpdateMeniscus(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, double strength, Color accent, bool isDark)
+        // 拖拽靠近边缘时：在边缘正对胶囊处浮现极细液态吸附光丝，随距离丝滑延展变亮
+        public void UpdateEdgeGuide(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, double strength, Color accent, bool isDark)
         {
-            if (edge == DockEdge.None || strength <= 0.01)
+            if (edge == DockEdge.None || strength <= 0.02)
             {
-                HideBridgeOnly();
+                HideGuideOnly();
                 return;
             }
 
             EnsureBounds(hostBoundsDip);
-            double clamped = Math.Max(0.0, Math.Min(1.0, strength));
+            double t = Math.Max(0.0, Math.Min(1.0, strength));
+            double easeT = t * t * (3.0 - 2.0 * t);
 
-            // 转换为覆盖层局部坐标
-            double capL = capsuleVisualRectDip.Left - hostBoundsDip.Left;
-            double capT = capsuleVisualRectDip.Top - hostBoundsDip.Top;
-            double capR = capsuleVisualRectDip.Right - hostBoundsDip.Left;
-            double capB = capsuleVisualRectDip.Bottom - hostBoundsDip.Top;
-            double capCx = (capL + capR) * 0.5;
-            double capCy = (capT + capB) * 0.5;
-            double capW = Math.Max(20, capR - capL);
-            double capH = Math.Max(16, capB - capT);
+            double cx = (capsuleVisualRectDip.Left + capsuleVisualRectDip.Right) * 0.5 - hostBoundsDip.Left;
+            double cy = (capsuleVisualRectDip.Top + capsuleVisualRectDip.Bottom) * 0.5 - hostBoundsDip.Top;
+            double capW = Math.Max(40.0, capsuleVisualRectDip.Width);
+            double capH = Math.Max(20.0, capsuleVisualRectDip.Height);
 
-            Color glassCore = isDark ? Color.FromRgb(236, 248, 255) : Color.FromRgb(255, 255, 255);
-            Color tint = Color.FromRgb(
-                (byte)(accent.R * 0.65 + glassCore.R * 0.35),
-                (byte)(accent.G * 0.65 + glassCore.G * 0.35),
-                (byte)(accent.B * 0.65 + glassCore.B * 0.35)
-            );
+            Color coreColor = isDark ? Color.FromRgb(238, 250, 255) : accent;
+            var glowBrush = new SolidColorBrush(Color.FromArgb((byte)(170 * easeT), accent.R, accent.G, accent.B));
+            var coreBrush = new SolidColorBrush(Color.FromArgb((byte)((isDark ? 210 : 185) * easeT), coreColor.R, coreColor.G, coreColor.B));
 
-            byte alphaEdge = (byte)(Math.Min(1.0, 0.20 + 0.42 * clamped) * 255);
-            byte alphaCap = (byte)(Math.Min(1.0, 0.14 + 0.34 * clamped) * 255);
-            byte alphaHi = (byte)(Math.Min(1.0, 0.25 + 0.55 * clamped) * 255);
+            _guidePill.Background = glowBrush;
+            _guideCore.Background = coreBrush;
 
-            Geometry outerGeom = null;
-            Geometry innerGeom = null;
-            LinearGradientBrush fillBrush = null;
-
-            // 颈部随距离拉长变细、靠近时圆润饱满（真实表面张力弯月面比例）
-            double pinch = 0.22 + 0.64 * Math.Pow(clamped, 1.25);
-
-            if (edge == DockEdge.Top)
+            if (edge == DockEdge.Top || edge == DockEdge.Bottom)
             {
-                double edgeY = 0.0;
-                double nearY = Math.Max(edgeY + 1.5, capT + 1.0);
-                double baseHalf = Math.Min(capW * 0.58, 24.0 + 44.0 * clamped);
-                double capHalf = Math.Min(capW * 0.42, 18.0 + 30.0 * clamped);
-                double neckHalf = Math.Min(baseHalf, capHalf) * pinch;
+                double len = 26.0 + (capW * 0.88 - 26.0) * easeT;
+                double coreLen = len * 0.62;
+                double y = edge == DockEdge.Top ? 0.5 : (hostBoundsDip.Height - 3.5);
 
-                outerGeom = BuildVerticalMeniscus(capCx, edgeY, nearY, baseHalf, capHalf, neckHalf);
-                innerGeom = BuildVerticalMeniscus(capCx, edgeY, nearY, baseHalf * 0.62, capHalf * 0.55, neckHalf * 0.46);
-                fillBrush = new LinearGradientBrush(
-                    Color.FromArgb(alphaEdge, tint.R, tint.G, tint.B),
-                    Color.FromArgb(alphaCap, glassCore.R, glassCore.G, glassCore.B),
-                    new Point(0.5, 0.0),
-                    new Point(0.5, 1.0)
-                );
+                _guidePill.Width = len;
+                _guidePill.Height = 3.0;
+                Canvas.SetLeft(_guidePill, cx - len * 0.5);
+                Canvas.SetTop(_guidePill, y);
 
-                UpdateEdgeGlow(capCx, 0.0, baseHalf * 2.5, 14.0 + 10.0 * clamped, accent, clamped, isDark);
+                _guideCore.Width = coreLen;
+                _guideCore.Height = 1.5;
+                Canvas.SetLeft(_guideCore, cx - coreLen * 0.5);
+                Canvas.SetTop(_guideCore, edge == DockEdge.Top ? 0.5 : (hostBoundsDip.Height - 2.0));
             }
-            else if (edge == DockEdge.Bottom)
+            else
             {
-                double edgeY = hostBoundsDip.Height;
-                double nearY = Math.Min(edgeY - 1.5, capB - 1.0);
-                double baseHalf = Math.Min(capW * 0.58, 24.0 + 44.0 * clamped);
-                double capHalf = Math.Min(capW * 0.42, 18.0 + 30.0 * clamped);
-                double neckHalf = Math.Min(baseHalf, capHalf) * pinch;
+                double len = 16.0 + (capH * 1.15 - 16.0) * easeT;
+                double coreLen = len * 0.62;
+                double x = edge == DockEdge.Left ? 0.5 : (hostBoundsDip.Width - 3.5);
 
-                outerGeom = BuildVerticalMeniscus(capCx, edgeY, nearY, baseHalf, capHalf, neckHalf);
-                innerGeom = BuildVerticalMeniscus(capCx, edgeY, nearY, baseHalf * 0.62, capHalf * 0.55, neckHalf * 0.46);
-                fillBrush = new LinearGradientBrush(
-                    Color.FromArgb(alphaCap, glassCore.R, glassCore.G, glassCore.B),
-                    Color.FromArgb(alphaEdge, tint.R, tint.G, tint.B),
-                    new Point(0.5, 0.0),
-                    new Point(0.5, 1.0)
-                );
+                _guidePill.Width = 3.0;
+                _guidePill.Height = len;
+                Canvas.SetLeft(_guidePill, x);
+                Canvas.SetTop(_guidePill, cy - len * 0.5);
 
-                UpdateEdgeGlow(capCx, edgeY, baseHalf * 2.5, 14.0 + 10.0 * clamped, accent, clamped, isDark);
-            }
-            else if (edge == DockEdge.Left)
-            {
-                double edgeX = 0.0;
-                double nearX = Math.Max(edgeX + 1.5, capL + 1.0);
-                double baseHalf = Math.Min(capH * 1.15, 16.0 + 24.0 * clamped);
-                double capHalf = Math.Min(capH * 0.48, 10.0 + 12.0 * clamped);
-                double neckHalf = Math.Min(baseHalf, capHalf) * pinch;
-
-                outerGeom = BuildHorizontalMeniscus(capCy, edgeX, nearX, baseHalf, capHalf, neckHalf);
-                innerGeom = BuildHorizontalMeniscus(capCy, edgeX, nearX, baseHalf * 0.62, capHalf * 0.55, neckHalf * 0.46);
-                fillBrush = new LinearGradientBrush(
-                    Color.FromArgb(alphaEdge, tint.R, tint.G, tint.B),
-                    Color.FromArgb(alphaCap, glassCore.R, glassCore.G, glassCore.B),
-                    new Point(0.0, 0.5),
-                    new Point(1.0, 0.5)
-                );
-
-                UpdateEdgeGlow(0.0, capCy, 14.0 + 10.0 * clamped, baseHalf * 2.6, accent, clamped, isDark);
-            }
-            else if (edge == DockEdge.Right)
-            {
-                double edgeX = hostBoundsDip.Width;
-                double nearX = Math.Min(edgeX - 1.5, capR - 1.0);
-                double baseHalf = Math.Min(capH * 1.15, 16.0 + 24.0 * clamped);
-                double capHalf = Math.Min(capH * 0.48, 10.0 + 12.0 * clamped);
-                double neckHalf = Math.Min(baseHalf, capHalf) * pinch;
-
-                outerGeom = BuildHorizontalMeniscus(capCy, edgeX, nearX, baseHalf, capHalf, neckHalf);
-                innerGeom = BuildHorizontalMeniscus(capCy, edgeX, nearX, baseHalf * 0.62, capHalf * 0.55, neckHalf * 0.46);
-                fillBrush = new LinearGradientBrush(
-                    Color.FromArgb(alphaCap, glassCore.R, glassCore.G, glassCore.B),
-                    Color.FromArgb(alphaEdge, tint.R, tint.G, tint.B),
-                    new Point(0.0, 0.5),
-                    new Point(1.0, 0.5)
-                );
-
-                UpdateEdgeGlow(edgeX, capCy, 14.0 + 10.0 * clamped, baseHalf * 2.6, accent, clamped, isDark);
+                _guideCore.Width = 1.5;
+                _guideCore.Height = coreLen;
+                Canvas.SetLeft(_guideCore, edge == DockEdge.Left ? 0.5 : (hostBoundsDip.Width - 2.0));
+                Canvas.SetTop(_guideCore, cy - coreLen * 0.5);
             }
 
-            _bridgePath.Data = outerGeom;
-            _bridgePath.Fill = fillBrush;
-            _bridgePath.Visibility = Visibility.Visible;
-
-            _bridgeHighlight.Data = innerGeom;
-            _bridgeHighlight.Fill = new SolidColorBrush(Color.FromArgb((byte)(alphaHi * 0.35), 255, 255, 255));
-            _bridgeHighlight.Stroke = new SolidColorBrush(Color.FromArgb(alphaHi, tint.R, tint.G, tint.B));
-            _bridgeHighlight.Visibility = Visibility.Visible;
+            _guidePill.Visibility = Visibility.Visible;
+            _guideCore.Visibility = Visibility.Visible;
         }
 
-        private void UpdateEdgeGlow(double cx, double cy, double w, double h, Color accent, double strength, bool isDark)
-        {
-            _edgeGlow.Width = Math.Max(8, w);
-            _edgeGlow.Height = Math.Max(8, h);
-            Canvas.SetLeft(_edgeGlow, cx - _edgeGlow.Width * 0.5);
-            Canvas.SetTop(_edgeGlow, cy - _edgeGlow.Height * 0.5);
-
-            byte glowAlpha = (byte)((isDark ? 0.55 : 0.42) * strength * 255);
-            _edgeGlow.Fill = new RadialGradientBrush(
-                Color.FromArgb(glowAlpha, accent.R, accent.G, accent.B),
-                Color.FromArgb(0, accent.R, accent.G, accent.B)
-            );
-            _edgeGlow.Visibility = Visibility.Visible;
-        }
-
-        private static PathGeometry BuildVerticalMeniscus(double cx, double edgeY, double capY, double baseHalf, double capHalf, double neckHalf)
-        {
-            double dy = capY - edgeY;
-            double c1Y = edgeY + dy * 0.36;
-            double c2Y = edgeY + dy * 0.66;
-
-            var fig = new PathFigure { StartPoint = new Point(cx - baseHalf, edgeY), IsClosed = true };
-            // 左侧内凹液态颈部
-            fig.Segments.Add(new BezierSegment(
-                new Point(cx - neckHalf, c1Y),
-                new Point(cx - neckHalf, c2Y),
-                new Point(cx - capHalf, capY),
-                true
-            ));
-            // 贴合胶囊侧微弧
-            fig.Segments.Add(new LineSegment(new Point(cx + capHalf, capY), true));
-            // 右侧内凹液态颈部
-            fig.Segments.Add(new BezierSegment(
-                new Point(cx + neckHalf, c2Y),
-                new Point(cx + neckHalf, c1Y),
-                new Point(cx + baseHalf, edgeY),
-                true
-            ));
-
-            var geom = new PathGeometry();
-            geom.Figures.Add(fig);
-            return geom;
-        }
-
-        private static PathGeometry BuildHorizontalMeniscus(double cy, double edgeX, double capX, double baseHalf, double capHalf, double neckHalf)
-        {
-            double dx = capX - edgeX;
-            double c1X = edgeX + dx * 0.36;
-            double c2X = edgeX + dx * 0.66;
-
-            var fig = new PathFigure { StartPoint = new Point(edgeX, cy - baseHalf), IsClosed = true };
-            fig.Segments.Add(new BezierSegment(
-                new Point(c1X, cy - neckHalf),
-                new Point(c2X, cy - neckHalf),
-                new Point(capX, cy - capHalf),
-                true
-            ));
-            fig.Segments.Add(new LineSegment(new Point(capX, cy + capHalf), true));
-            fig.Segments.Add(new BezierSegment(
-                new Point(c2X, cy + neckHalf),
-                new Point(c1X, cy + neckHalf),
-                new Point(edgeX, cy + baseHalf),
-                true
-            ));
-
-            var geom = new PathGeometry();
-            geom.Figures.Add(fig);
-            return geom;
-        }
-
-        // 触边融合瞬间的双层液态涟漪光波
-        public void TriggerContactRipple(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, Color accent, bool isDark)
+        // 触边融合瞬间：极细高光水线沿边缘向两侧丝滑舒展并融化消散（300ms）
+        public void TriggerMergeShimmer(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, Color accent, bool isDark)
         {
             if (edge == DockEdge.None)
             {
@@ -1579,74 +1444,104 @@ namespace AntigravityQuotaCapsule
             }
 
             EnsureBounds(hostBoundsDip);
-            HideBridgeOnly();
+            HideGuideOnly();
 
-            _isPlayingRipple = true;
-            int gen = ++_rippleGeneration;
+            _isPlayingMerge = true;
+            int gen = ++_mergeGen;
 
             double cx = (capsuleVisualRectDip.Left + capsuleVisualRectDip.Right) * 0.5 - hostBoundsDip.Left;
             double cy = (capsuleVisualRectDip.Top + capsuleVisualRectDip.Bottom) * 0.5 - hostBoundsDip.Top;
-            bool horizontalEdge = (edge == DockEdge.Top || edge == DockEdge.Bottom);
+            double capW = Math.Max(50.0, capsuleVisualRectDip.Width);
+            double capH = Math.Max(22.0, capsuleVisualRectDip.Height);
+            bool horiz = (edge == DockEdge.Top || edge == DockEdge.Bottom);
 
-            double anchorX = edge == DockEdge.Left ? 0.0 : (edge == DockEdge.Right ? hostBoundsDip.Width : cx);
-            double anchorY = edge == DockEdge.Top ? 0.0 : (edge == DockEdge.Bottom ? hostBoundsDip.Height : cy);
+            Color coreColor = isDark ? Color.FromRgb(245, 252, 255) : accent;
+            _mergeWave.Background = new SolidColorBrush(Color.FromArgb(215, accent.R, accent.G, accent.B));
+            _mergeCore.Background = new SolidColorBrush(Color.FromArgb(245, coreColor.R, coreColor.G, coreColor.B));
+            _mergeWave.Visibility = Visibility.Visible;
+            _mergeCore.Visibility = Visibility.Visible;
 
-            Color hiColor = isDark
-                ? Color.FromRgb(235, 250, 255)
-                : Color.FromRgb(accent.R, accent.G, accent.B);
-
-            _rippleOuter.Stroke = new SolidColorBrush(Color.FromArgb(220, accent.R, accent.G, accent.B));
-            _rippleInner.Stroke = new SolidColorBrush(Color.FromArgb(235, hiColor.R, hiColor.G, hiColor.B));
-            _rippleOuter.Visibility = Visibility.Visible;
-            _rippleInner.Visibility = Visibility.Visible;
-
-            double startW = horizontalEdge ? 42.0 : 12.0;
-            double startH = horizontalEdge ? 12.0 : 42.0;
-            double endW = horizontalEdge ? Math.Max(220.0, capsuleVisualRectDip.Width * 1.45) : 44.0;
-            double endH = horizontalEdge ? 44.0 : Math.Max(150.0, capsuleVisualRectDip.Height * 4.2);
-
-            AnimateRippleEllipse(_rippleOuter, anchorX, anchorY, startW, startH, endW, endH, 0.92, TimeSpan.FromMilliseconds(480), gen, true);
-            AnimateRippleEllipse(_rippleInner, anchorX, anchorY, startW * 0.65, startH * 0.65, endW * 0.78, endH * 0.68, 0.85, TimeSpan.FromMilliseconds(360), gen, false);
-        }
-
-        private void AnimateRippleEllipse(Ellipse el, double ax, double ay, double sw, double sh, double ew, double eh, double startOp, TimeSpan dur, int gen, bool hideOnDone)
-        {
+            var durWave = TimeSpan.FromMilliseconds(340);
+            var durCore = TimeSpan.FromMilliseconds(240);
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
-            var wAnim = new DoubleAnimation(sw, ew, dur) { EasingFunction = ease };
-            var hAnim = new DoubleAnimation(sh, eh, dur) { EasingFunction = ease };
-            var lAnim = new DoubleAnimation(ax - sw * 0.5, ax - ew * 0.5, dur) { EasingFunction = ease };
-            var tAnim = new DoubleAnimation(ay - sh * 0.5, ay - eh * 0.5, dur) { EasingFunction = ease };
-            var opAnim = new DoubleAnimation(startOp, 0.0, dur) { EasingFunction = ease };
+            if (horiz)
+            {
+                double startLen = capW * 0.45;
+                double endLen = Math.Max(capW * 1.45, 220.0);
+                double yWave = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - 3.5);
+                double yCore = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - 1.8);
 
+                _mergeWave.Height = 3.5;
+                Canvas.SetTop(_mergeWave, yWave);
+                _mergeCore.Height = 1.8;
+                Canvas.SetTop(_mergeCore, yCore);
+
+                AnimateHorizontalFilament(_mergeWave, cx, startLen, endLen, 0.92, durWave, ease, gen, true);
+                AnimateHorizontalFilament(_mergeCore, cx, startLen * 0.65, endLen * 0.82, 0.95, durCore, ease, gen, false);
+            }
+            else
+            {
+                double startLen = capH * 0.55;
+                double endLen = Math.Max(capH * 3.6, 130.0);
+                double xWave = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - 3.5);
+                double xCore = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - 1.8);
+
+                _mergeWave.Width = 3.5;
+                Canvas.SetLeft(_mergeWave, xWave);
+                _mergeCore.Width = 1.8;
+                Canvas.SetLeft(_mergeCore, xCore);
+
+                AnimateVerticalFilament(_mergeWave, cy, startLen, endLen, 0.92, durWave, ease, gen, true);
+                AnimateVerticalFilament(_mergeCore, cy, startLen * 0.65, endLen * 0.82, 0.95, durCore, ease, gen, false);
+            }
+        }
+
+        private void AnimateHorizontalFilament(Border el, double cx, double sw, double ew, double startOp, TimeSpan dur, IEasingFunction ease, int gen, bool hideOnDone)
+        {
+            var wAnim = new DoubleAnimation(sw, ew, dur) { EasingFunction = ease };
+            var lAnim = new DoubleAnimation(cx - sw * 0.5, cx - ew * 0.5, dur) { EasingFunction = ease };
+            var opAnim = new DoubleAnimation(startOp, 0.0, dur) { EasingFunction = ease };
             if (hideOnDone)
             {
-                opAnim.Completed += (s, e) =>
-                {
-                    if (gen != _rippleGeneration) return;
-                    _isPlayingRipple = false;
-                    _rippleOuter.Visibility = Visibility.Collapsed;
-                    _rippleInner.Visibility = Visibility.Collapsed;
-                    if (_bridgePath.Visibility != Visibility.Visible)
-                    {
-                        Visibility = Visibility.Hidden;
-                    }
-                };
+                opAnim.Completed += (s, e) => OnMergeComplete(gen);
             }
-
             el.BeginAnimation(FrameworkElement.WidthProperty, wAnim);
-            el.BeginAnimation(FrameworkElement.HeightProperty, hAnim);
             el.BeginAnimation(Canvas.LeftProperty, lAnim);
+            el.BeginAnimation(UIElement.OpacityProperty, opAnim);
+        }
+
+        private void AnimateVerticalFilament(Border el, double cy, double sh, double eh, double startOp, TimeSpan dur, IEasingFunction ease, int gen, bool hideOnDone)
+        {
+            var hAnim = new DoubleAnimation(sh, eh, dur) { EasingFunction = ease };
+            var tAnim = new DoubleAnimation(cy - sh * 0.5, cy - eh * 0.5, dur) { EasingFunction = ease };
+            var opAnim = new DoubleAnimation(startOp, 0.0, dur) { EasingFunction = ease };
+            if (hideOnDone)
+            {
+                opAnim.Completed += (s, e) => OnMergeComplete(gen);
+            }
+            el.BeginAnimation(FrameworkElement.HeightProperty, hAnim);
             el.BeginAnimation(Canvas.TopProperty, tAnim);
             el.BeginAnimation(UIElement.OpacityProperty, opAnim);
         }
 
-        public void HideBridgeOnly()
+        private void OnMergeComplete(int gen)
         {
-            _bridgePath.Visibility = Visibility.Collapsed;
-            _bridgeHighlight.Visibility = Visibility.Collapsed;
-            _edgeGlow.Visibility = Visibility.Collapsed;
-            if (!_isPlayingRipple && Visibility == Visibility.Visible)
+            if (gen != _mergeGen) return;
+            _isPlayingMerge = false;
+            _mergeWave.Visibility = Visibility.Collapsed;
+            _mergeCore.Visibility = Visibility.Collapsed;
+            if (_guidePill.Visibility != Visibility.Visible)
+            {
+                Visibility = Visibility.Hidden;
+            }
+        }
+
+        public void HideGuideOnly()
+        {
+            _guidePill.Visibility = Visibility.Collapsed;
+            _guideCore.Visibility = Visibility.Collapsed;
+            if (!_isPlayingMerge && Visibility == Visibility.Visible)
             {
                 Visibility = Visibility.Hidden;
             }
@@ -1654,13 +1549,12 @@ namespace AntigravityQuotaCapsule
 
         public void HideAll()
         {
-            _rippleGeneration++;
-            _isPlayingRipple = false;
-            _bridgePath.Visibility = Visibility.Collapsed;
-            _bridgeHighlight.Visibility = Visibility.Collapsed;
-            _edgeGlow.Visibility = Visibility.Collapsed;
-            _rippleOuter.Visibility = Visibility.Collapsed;
-            _rippleInner.Visibility = Visibility.Collapsed;
+            _mergeGen++;
+            _isPlayingMerge = false;
+            _guidePill.Visibility = Visibility.Collapsed;
+            _guideCore.Visibility = Visibility.Collapsed;
+            _mergeWave.Visibility = Visibility.Collapsed;
+            _mergeCore.Visibility = Visibility.Collapsed;
             if (Visibility == Visibility.Visible)
             {
                 Visibility = Visibility.Hidden;
@@ -1706,6 +1600,7 @@ namespace AntigravityQuotaCapsule
         private bool _isHovered = false;
         private bool _isDragging = false;
         private bool _isSnapAnimating = false;
+        private bool _isVerticalLayout = false;
         private DockEdge _activeSnapEdge = DockEdge.None;
         private double _activeSnapStrength = 0.0;
         private LiquidDockOverlay _liquidOverlay;
@@ -1750,6 +1645,7 @@ namespace AntigravityQuotaCapsule
             TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
 
             _isDarkTheme = ReadSystemDarkTheme();
+            _isVerticalLayout = IsSavedVerticalLayout(_activeClient);
             BuildVisualTree();
             BuildContextMenu();
 
@@ -1758,6 +1654,7 @@ namespace AntigravityQuotaCapsule
             MouseLeftButtonDown += OnCapsuleMouseDown;
             MouseMove += OnCapsuleMouseMove;
             MouseLeftButtonUp += OnCapsuleMouseUp;
+            LostMouseCapture += OnCapsuleLostMouseCapture;
 
             LoadInitialAntigravityCache();
             RenderPools(force: true);
@@ -2253,12 +2150,15 @@ namespace AntigravityQuotaCapsule
                     _prefs.CodexOffsetFromRight = 160;
                     _prefs.CodexOffsetFromTop = 6;
                     _prefs.HasCodexOffset = true;
+                    _prefs.CodexDockEdgeName = "Top";
                 }
                 else
                 {
                     _prefs.OffsetFromRight = 160;
                     _prefs.OffsetFromTop = 6;
+                    _prefs.DockEdgeName = "Top";
                 }
+                SetVerticalLayout(false, animate: true);
                 SavePrefs();
                 SyncWindowVisibilityAndPosition();
             };
@@ -2599,8 +2499,8 @@ namespace AntigravityQuotaCapsule
             if (IsMechanicalStyle())
             {
                 // 方案 B（精密机械刻度）：哑光金属铭牌 + 1px 蚀刻边框 + 柔和贴地阴影
-                _capsuleBorder.CornerRadius = new CornerRadius(7);
-                _capsuleBorder.Padding = new Thickness(11, 5, 11, 5);
+                _capsuleBorder.CornerRadius = new CornerRadius(_isVerticalLayout ? 9 : 7);
+                _capsuleBorder.Padding = _isVerticalLayout ? new Thickness(10, 8, 10, 8) : new Thickness(11, 5, 11, 5);
                 if (_isDarkTheme)
                 {
                     _capsuleBorder.Background = new LinearGradientBrush(
@@ -2630,23 +2530,13 @@ namespace AntigravityQuotaCapsule
             }
 
             // 方案 C（无界融屏 Ghost HUD）：零投影，平时完全透明，鼠标移上或拖拽才浮现微磨砂背板
-            _capsuleBorder.CornerRadius = new CornerRadius(8);
-            _capsuleBorder.Padding = new Thickness(10, 4, 10, 4);
+            _capsuleBorder.CornerRadius = new CornerRadius(_isVerticalLayout ? 9 : 8);
+            _capsuleBorder.Padding = _isVerticalLayout ? new Thickness(9, 7, 9, 7) : new Thickness(10, 4, 10, 4);
             _capsuleBorder.Effect = null;
 
             if (_isHovered || _isDragging)
             {
-                if (_isDragging && _activeSnapStrength > 0.05)
-                {
-                    Color acc = GetPrimaryStatusAccentColor();
-                    byte bgA = (byte)((_isDarkTheme ? 26 : 18) + 22 * _activeSnapStrength);
-                    byte bdA = (byte)(60 + 130 * _activeSnapStrength);
-                    _capsuleBorder.Background = new SolidColorBrush(_isDarkTheme
-                        ? Color.FromArgb(bgA, 255, 255, 255)
-                        : Color.FromArgb(bgA, 20, 24, 32));
-                    _capsuleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(bdA, acc.R, acc.G, acc.B));
-                }
-                else if (_isDarkTheme)
+                if (_isDarkTheme)
                 {
                     _capsuleBorder.Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
                     _capsuleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255));
@@ -2790,7 +2680,8 @@ namespace AntigravityQuotaCapsule
         {
             var sb = new StringBuilder();
             sb.Append(client).Append('|').Append(_isDarkTheme).Append('|')
-              .Append(IsMechanicalStyle() ? "mech" : "ghost").Append('|');
+              .Append(IsMechanicalStyle() ? "mech" : "ghost").Append('|')
+              .Append(_isVerticalLayout ? "V" : "H").Append('|');
             if (snap == null || !snap.Ok || snap.Pools == null)
             {
                 bool missingAgy = client == HostClient.Antigravity &&
@@ -2822,6 +2713,7 @@ namespace AntigravityQuotaCapsule
             _lastRenderedSignature = sig;
 
             _poolsPanel.Children.Clear();
+            _poolsPanel.Orientation = _isVerticalLayout ? Orientation.Vertical : Orientation.Horizontal;
 
             var labelBrush = new SolidColorBrush(_isDarkTheme
                 ? Color.FromRgb(139, 143, 156)
@@ -2892,16 +2784,29 @@ namespace AntigravityQuotaCapsule
 
                 if (i > 0)
                 {
-                    _poolsPanel.Children.Add(new TextBlock
+                    if (_isVerticalLayout)
                     {
-                        Text = "·",
-                        FontFamily = UiFont,
-                        FontSize = 11,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = dotSepBrush,
-                        Margin = new Thickness(9, 0, 9, 2),
-                        VerticalAlignment = VerticalAlignment.Center
-                    });
+                        _poolsPanel.Children.Add(new Border
+                        {
+                            Height = 1,
+                            Background = underlineTrackBrush,
+                            Margin = new Thickness(0, 6, 0, 6),
+                            SnapsToDevicePixels = true
+                        });
+                    }
+                    else
+                    {
+                        _poolsPanel.Children.Add(new TextBlock
+                        {
+                            Text = "·",
+                            FontFamily = UiFont,
+                            FontSize = 11,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = dotSepBrush,
+                            Margin = new Thickness(9, 0, 9, 2),
+                            VerticalAlignment = VerticalAlignment.Center
+                        });
+                    }
                 }
 
                 int clamped = Math.Max(0, Math.Min(100, pool.RemainingPercent));
@@ -3025,19 +2930,135 @@ namespace AntigravityQuotaCapsule
                 QuotaPool pool = snapshot.Pools[i];
                 if (i > 0)
                 {
-                    _poolsPanel.Children.Add(new Border
+                    if (_isVerticalLayout)
                     {
-                        Width = 1,
-                        Height = 12,
-                        Background = dividerBrush,
-                        Margin = new Thickness(10, 0, 10, 0),
-                        VerticalAlignment = VerticalAlignment.Center
-                    });
+                        _poolsPanel.Children.Add(new Border
+                        {
+                            Height = 1,
+                            Background = dividerBrush,
+                            Margin = new Thickness(0, 7, 0, 7),
+                            SnapsToDevicePixels = true
+                        });
+                    }
+                    else
+                    {
+                        _poolsPanel.Children.Add(new Border
+                        {
+                            Width = 1,
+                            Height = 12,
+                            Background = dividerBrush,
+                            Margin = new Thickness(10, 0, 10, 0),
+                            VerticalAlignment = VerticalAlignment.Center
+                        });
+                    }
                 }
 
                 int clamped = Math.Max(0, Math.Min(100, pool.RemainingPercent));
                 Color accent = GetAccentColor(pool.Status);
                 var accentBrush = new SolidColorBrush(accent);
+                string poolName = (string.IsNullOrWhiteSpace(pool.Name) ? "MODEL" : pool.Name.Trim()).ToUpperInvariant();
+                Brush percentBrush = string.Equals(pool.Status, "healthy", StringComparison.OrdinalIgnoreCase)
+                    ? valueDefaultBrush
+                    : accentBrush;
+
+                const int totalSegs = 8;
+                int litSegs = clamped == 0 ? 0 : Math.Max(1, (int)Math.Round(clamped / 100.0 * totalSegs));
+
+                if (_isVerticalLayout)
+                {
+                    // 侧边上下结构（精密微型仪表块）：上行标题+数值两端对齐，下行 8 格横排 LED 能量柱
+                    var block = new StackPanel
+                    {
+                        Orientation = Orientation.Vertical,
+                        MinWidth = 84
+                    };
+
+                    var headerGrid = new Grid();
+                    headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var titleTb = new TextBlock
+                    {
+                        Text = poolName,
+                        FontFamily = UiFont,
+                        FontSize = 9.8,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = labelBrush,
+                        Margin = new Thickness(0, 0, 8, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(titleTb, 0);
+                    headerGrid.Children.Add(titleTb);
+
+                    var valPanel = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    var pctTextV = new TextBlock
+                    {
+                        Text = clamped + "%",
+                        FontFamily = MonoFont,
+                        FontSize = 11.4,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = percentBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Typography.SetNumeralAlignment(pctTextV, FontNumeralAlignment.Tabular);
+                    valPanel.Children.Add(pctTextV);
+
+                    if (!string.IsNullOrWhiteSpace(pool.SecondaryNote))
+                    {
+                        var noteV = new TextBlock
+                        {
+                            Text = pool.SecondaryNote,
+                            FontFamily = MonoFont,
+                            FontSize = 9.5,
+                            Foreground = mutedBrush,
+                            Margin = new Thickness(3, 0.5, 0, 0),
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        Typography.SetNumeralAlignment(noteV, FontNumeralAlignment.Tabular);
+                        valPanel.Children.Add(noteV);
+                    }
+                    Grid.SetColumn(valPanel, 1);
+                    headerGrid.Children.Add(valPanel);
+
+                    var segGrid = new UniformGrid
+                    {
+                        Rows = 1,
+                        Columns = totalSegs,
+                        Margin = new Thickness(0, 4.5, 0, 0)
+                    };
+                    for (int s = 0; s < totalSegs; s++)
+                    {
+                        bool lit = s < litSegs;
+                        var seg = new Border
+                        {
+                            Height = 5.5,
+                            CornerRadius = new CornerRadius(1.2),
+                            Background = lit ? (Brush)accentBrush : offSegBrush,
+                            Margin = new Thickness(s == 0 ? 0 : 2, 0, 0, 0),
+                            SnapsToDevicePixels = true
+                        };
+                        if (lit && _isDarkTheme)
+                        {
+                            seg.Effect = new DropShadowEffect
+                            {
+                                Color = accent,
+                                BlurRadius = 4.5,
+                                ShadowDepth = 0,
+                                Opacity = 0.52
+                            };
+                        }
+                        segGrid.Children.Add(seg);
+                    }
+
+                    block.Children.Add(headerGrid);
+                    block.Children.Add(segGrid);
+                    _poolsPanel.Children.Add(block);
+                    continue;
+                }
 
                 var itemPanel = new StackPanel
                 {
@@ -3045,7 +3066,6 @@ namespace AntigravityQuotaCapsule
                     VerticalAlignment = VerticalAlignment.Center
                 };
 
-                string poolName = (string.IsNullOrWhiteSpace(pool.Name) ? "MODEL" : pool.Name.Trim()).ToUpperInvariant();
                 itemPanel.Children.Add(new TextBlock
                 {
                     Text = poolName,
@@ -3058,8 +3078,6 @@ namespace AntigravityQuotaCapsule
                 });
 
                 // 8 格分段式微型 LED 能量柱（2.5 x 10px，亮格带温润微光）
-                const int totalSegs = 8;
-                int litSegs = clamped == 0 ? 0 : Math.Max(1, (int)Math.Round(clamped / 100.0 * totalSegs));
                 var segStrip = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
@@ -3092,10 +3110,6 @@ namespace AntigravityQuotaCapsule
                     segStrip.Children.Add(seg);
                 }
                 itemPanel.Children.Add(segStrip);
-
-                Brush percentBrush = string.Equals(pool.Status, "healthy", StringComparison.OrdinalIgnoreCase)
-                    ? valueDefaultBrush
-                    : accentBrush;
 
                 var pctText = new TextBlock
                 {
@@ -3147,6 +3161,12 @@ namespace AntigravityQuotaCapsule
                 if (switched)
                 {
                     _activeClient = detected;
+                    bool shouldVert = IsSavedVerticalLayout(detected);
+                    if (shouldVert != _isVerticalLayout)
+                    {
+                        _isVerticalLayout = shouldVert;
+                        ApplyTheme();
+                    }
                     if (detected == HostClient.Antigravity && (DateTime.UtcNow - _lastAgPollUtc).TotalSeconds >= 5)
                     {
                         _agPollSignal.Set();
@@ -3228,12 +3248,15 @@ namespace AntigravityQuotaCapsule
                 : _prefs.OffsetFromTop;
 
             double w = ActualWidth > 0 ? ActualWidth : 190;
+            double h = ActualHeight > 0 ? ActualHeight : 38;
             double targetLeft = rightDip - w - offsetRight;
             double targetTop = topDip + offsetTop;
 
             Rect workArea = SystemParameters.WorkArea;
             if (targetLeft < workArea.Left) targetLeft = workArea.Left + 4;
+            if (targetLeft > workArea.Right - w) targetLeft = Math.Max(workArea.Left, workArea.Right - w - 4);
             if (targetTop < workArea.Top - 4) targetTop = workArea.Top;
+            if (targetTop > workArea.Bottom - h) targetTop = Math.Max(workArea.Top, workArea.Bottom - h - 4);
 
             if (Math.Abs(Left - targetLeft) > 0.5) Left = targetLeft;
             if (Math.Abs(Top - targetTop) > 0.5) Top = targetTop;
@@ -3355,8 +3378,8 @@ namespace AntigravityQuotaCapsule
             return ClassifyProcess(pid);
         }
 
-        private const double SnapFieldRadius = 64.0;
-        private const double SnapCommitRadius = 48.0;
+        private const double SnapFieldRadius = 46.0;
+        private const double SnapCommitRadius = 38.0;
 
         private LiquidDockOverlay EnsureLiquidOverlay()
         {
@@ -3389,6 +3412,7 @@ namespace AntigravityQuotaCapsule
 
         private Rect GetHostBoundsDip()
         {
+            Rect workArea = SystemParameters.WorkArea;
             if (_hasLastTargetRect)
             {
                 double scale = GetDpiScale();
@@ -3398,17 +3422,36 @@ namespace AntigravityQuotaCapsule
                 double b = _lastTargetRect.Bottom / scale;
                 if (r - l > 120 && b - t > 80)
                 {
+                    // 与屏幕工作区求交集：自动剔除 Windows 最大化窗口自带的 ±8px 隐形边框，避免底部吸附掉进任务栏下方
+                    double cl = Math.Max(l, workArea.Left);
+                    double ct = Math.Max(t, workArea.Top);
+                    double cr = Math.Min(r, workArea.Right);
+                    double cb = Math.Min(b, workArea.Bottom);
+                    if (cr - cl > 120 && cb - ct > 80)
+                    {
+                        return new Rect(cl, ct, cr - cl, cb - ct);
+                    }
                     return new Rect(l, t, r - l, b - t);
                 }
             }
-            return SystemParameters.WorkArea;
+            return workArea;
+        }
+
+        private void OnCapsuleLostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (!_isDragging) return;
+            _isDragging = false;
+            _activeSnapEdge = DockEdge.None;
+            _activeSnapStrength = 0.0;
+            ApplyTheme();
+            if (_liquidOverlay != null) _liquidOverlay.HideGuideOnly();
+            SaveCurrentPositionToPrefs();
         }
 
         private Rect GetCapsuleVisualRect(double winLeft, double winTop)
         {
             double w = ActualWidth > 20 ? ActualWidth : 190.0;
             double h = ActualHeight > 16 ? ActualHeight : 38.0;
-            // 扣除 outerGrid 的 Margin(7, 5, 7, 8)，得到胶囊视觉边框精确位置
             return new Rect(winLeft + 7.0, winTop + 5.0, Math.Max(20.0, w - 14.0), Math.Max(16.0, h - 13.0));
         }
 
@@ -3422,128 +3465,72 @@ namespace AntigravityQuotaCapsule
             _isSnapAnimating = false;
         }
 
-        private void ResetCapsuleStretch(bool elastic)
+        private static bool IsSideDockEdge(DockEdge edge)
         {
-            if (_capsuleScale == null || _capsuleBorder == null) return;
-            if (!elastic)
-            {
-                _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                _capsuleScale.ScaleX = 1.0;
-                _capsuleScale.ScaleY = 1.0;
-                _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.5);
-                return;
-            }
-
-            var dur = TimeSpan.FromMilliseconds(220);
-            var back = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 };
-            var ax = new DoubleAnimation(_capsuleScale.ScaleX, 1.0, dur) { EasingFunction = back };
-            var ay = new DoubleAnimation(_capsuleScale.ScaleY, 1.0, dur) { EasingFunction = back };
-            ax.Completed += (s, e) =>
-            {
-                _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                _capsuleScale.ScaleX = 1.0;
-                _capsuleScale.ScaleY = 1.0;
-                _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.5);
-            };
-            _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, ax);
-            _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, ay);
+            return edge == DockEdge.Left || edge == DockEdge.Right;
         }
 
-        // 水滴靠近边缘时的表面张力微拉伸（体积守恒）
-        private void ApplyLiquidPullDeformation(DockEdge edge, double strength)
+        private bool IsSavedVerticalLayout(HostClient client)
         {
-            if (_capsuleScale == null || _capsuleBorder == null) return;
-            _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            string name = client == HostClient.Codex ? _prefs.CodexDockEdgeName : _prefs.DockEdgeName;
+            return string.Equals(name, "Left", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Right", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Vertical", StringComparison.OrdinalIgnoreCase);
+        }
 
-            double t = Math.Max(0.0, Math.Min(1.0, strength));
-            if (edge == DockEdge.Top)
+        private void SetSavedLayoutState(HostClient client, DockEdge edge, bool isVertical)
+        {
+            string val;
+            if (edge != DockEdge.None)
             {
-                _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.0);
-                _capsuleScale.ScaleY = 1.0 + 0.065 * t;
-                _capsuleScale.ScaleX = 1.0 - 0.024 * t;
-            }
-            else if (edge == DockEdge.Bottom)
-            {
-                _capsuleBorder.RenderTransformOrigin = new Point(0.5, 1.0);
-                _capsuleScale.ScaleY = 1.0 + 0.065 * t;
-                _capsuleScale.ScaleX = 1.0 - 0.024 * t;
-            }
-            else if (edge == DockEdge.Left)
-            {
-                _capsuleBorder.RenderTransformOrigin = new Point(0.0, 0.5);
-                _capsuleScale.ScaleX = 1.0 + 0.055 * t;
-                _capsuleScale.ScaleY = 1.0 - 0.028 * t;
-            }
-            else if (edge == DockEdge.Right)
-            {
-                _capsuleBorder.RenderTransformOrigin = new Point(1.0, 0.5);
-                _capsuleScale.ScaleX = 1.0 + 0.055 * t;
-                _capsuleScale.ScaleY = 1.0 - 0.028 * t;
+                val = edge.ToString();
             }
             else
             {
-                _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.5);
-                _capsuleScale.ScaleX = 1.0;
-                _capsuleScale.ScaleY = 1.0;
+                val = isVertical ? "Vertical" : "";
             }
-        }
 
-        // 水滴触边瞬间的体积守恒果冻挤压回弹动画
-        private void PlayJellyBounce(DockEdge edge)
-        {
-            if (_capsuleScale == null || _capsuleBorder == null) return;
-
-            bool verticalImpact = (edge == DockEdge.Top || edge == DockEdge.Bottom);
-            if (edge == DockEdge.Top) _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.0);
-            else if (edge == DockEdge.Bottom) _capsuleBorder.RenderTransformOrigin = new Point(0.5, 1.0);
-            else if (edge == DockEdge.Left) _capsuleBorder.RenderTransformOrigin = new Point(0.0, 0.5);
-            else if (edge == DockEdge.Right) _capsuleBorder.RenderTransformOrigin = new Point(1.0, 0.5);
-            else _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.5);
-
-            var kx = new DoubleAnimationUsingKeyFrames();
-            var ky = new DoubleAnimationUsingKeyFrames();
-
-            if (verticalImpact)
+            if (client == HostClient.Codex)
             {
-                // 撞击顶/底边：瞬间压扁展宽 -> 轻柔回弹 -> 柔缓归位
-                kx.KeyFrames.Add(new EasingDoubleKeyFrame(1.085, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(75)), new CubicEase { EasingMode = EasingMode.EaseOut }));
-                kx.KeyFrames.Add(new EasingDoubleKeyFrame(0.978, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(200)), new SineEase { EasingMode = EasingMode.EaseInOut }));
-                kx.KeyFrames.Add(new EasingDoubleKeyFrame(1.008, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(310)), new SineEase { EasingMode = EasingMode.EaseInOut }));
-                kx.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(410)), new CubicEase { EasingMode = EasingMode.EaseOut }));
-
-                ky.KeyFrames.Add(new EasingDoubleKeyFrame(0.865, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(75)), new CubicEase { EasingMode = EasingMode.EaseOut }));
-                ky.KeyFrames.Add(new EasingDoubleKeyFrame(1.045, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(200)), new SineEase { EasingMode = EasingMode.EaseInOut }));
-                ky.KeyFrames.Add(new EasingDoubleKeyFrame(0.992, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(310)), new SineEase { EasingMode = EasingMode.EaseInOut }));
-                ky.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(410)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+                _prefs.CodexDockEdgeName = val;
             }
             else
             {
-                // 撞击左/右边：横向压缩纵向微展 -> 轻柔回弹 -> 归位
-                kx.KeyFrames.Add(new EasingDoubleKeyFrame(0.895, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(75)), new CubicEase { EasingMode = EasingMode.EaseOut }));
-                kx.KeyFrames.Add(new EasingDoubleKeyFrame(1.038, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(200)), new SineEase { EasingMode = EasingMode.EaseInOut }));
-                kx.KeyFrames.Add(new EasingDoubleKeyFrame(0.992, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(310)), new SineEase { EasingMode = EasingMode.EaseInOut }));
-                kx.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(410)), new CubicEase { EasingMode = EasingMode.EaseOut }));
-
-                ky.KeyFrames.Add(new EasingDoubleKeyFrame(1.095, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(75)), new CubicEase { EasingMode = EasingMode.EaseOut }));
-                ky.KeyFrames.Add(new EasingDoubleKeyFrame(0.972, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(200)), new SineEase { EasingMode = EasingMode.EaseInOut }));
-                ky.KeyFrames.Add(new EasingDoubleKeyFrame(1.010, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(310)), new SineEase { EasingMode = EasingMode.EaseInOut }));
-                ky.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(410)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+                _prefs.DockEdgeName = val;
             }
+        }
 
-            kx.Completed += (s, e) =>
+        private void SetVerticalLayout(bool vertical, bool animate)
+        {
+            if (_isVerticalLayout == vertical) return;
+            _isVerticalLayout = vertical;
+            ApplyTheme();
+            RenderPools(force: true);
+            UpdateLayout();
+
+            if (animate && _capsuleBorder != null && _capsuleScale != null)
             {
-                _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                _capsuleScale.ScaleX = 1.0;
-                _capsuleScale.ScaleY = 1.0;
-                _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.5);
-            };
+                var dur = TimeSpan.FromMilliseconds(185);
+                var back = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.28 };
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
-            _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, kx);
-            _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, ky);
+                _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.5);
+                var opAnim = new DoubleAnimation(0.76, 1.0, dur) { EasingFunction = ease };
+                var sxAnim = new DoubleAnimation(0.94, 1.0, dur) { EasingFunction = back };
+                var syAnim = new DoubleAnimation(0.94, 1.0, dur) { EasingFunction = back };
+                sxAnim.Completed += (s, e) =>
+                {
+                    _capsuleBorder.BeginAnimation(UIElement.OpacityProperty, null);
+                    _capsuleBorder.Opacity = 1.0;
+                    _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    _capsuleScale.ScaleX = 1.0;
+                    _capsuleScale.ScaleY = 1.0;
+                };
+                _capsuleBorder.BeginAnimation(UIElement.OpacityProperty, opAnim);
+                _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, sxAnim);
+                _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, syAnim);
+            }
         }
 
         private void SaveCurrentPositionToPrefs()
@@ -3572,7 +3559,6 @@ namespace AntigravityQuotaCapsule
         private void OnCapsuleMouseDown(object sender, MouseButtonEventArgs e)
         {
             if (e.ChangedButton != MouseButton.Left) return;
-            // 左键双击：在「无界融屏」与「精密刻度」两种风格间带动画丝滑切换
             if (e.ClickCount == 2)
             {
                 e.Handled = true;
@@ -3580,7 +3566,6 @@ namespace AntigravityQuotaCapsule
                 return;
             }
             StopSnapAnimation();
-            ResetCapsuleStretch(false);
             if (_liquidOverlay != null) _liquidOverlay.HideAll();
 
             _isDragging = true;
@@ -3608,18 +3593,17 @@ namespace AntigravityQuotaCapsule
             double h = ActualHeight > 16 ? ActualHeight : 38.0;
 
             double dockTop = host.Top + 1.0;
-            double dockBottom = host.Bottom - h + 2.0;
-            double dockLeft = host.Left + 1.0;
-            double dockRight = host.Right - w - 1.0;
+            double dockBottom = host.Bottom - h - 4.0;
+            double dockLeft = host.Left + 4.0;
+            double dockRight = host.Right - w - 4.0;
 
             double dTop = Math.Abs(rawTop - dockTop);
             double dBottom = Math.Abs(rawTop - dockBottom);
             double dLeft = Math.Abs(rawLeft - dockLeft);
             double dRight = Math.Abs(rawLeft - dockRight);
 
-            // 限制仅在宿主窗口垂直/水平投影附近触发边缘引力，避免拖出窗口很远时误吸附
-            bool withinX = rawLeft + w >= host.Left - 24 && rawLeft <= host.Right + 24;
-            bool withinY = rawTop + h >= host.Top - 24 && rawTop <= host.Bottom + 24;
+            bool withinX = rawLeft + w >= host.Left - 20 && rawLeft <= host.Right + 20;
+            bool withinY = rawTop + h >= host.Top - 20 && rawTop <= host.Bottom + 20;
 
             double finalLeft = rawLeft;
             double finalTop = rawTop;
@@ -3627,47 +3611,51 @@ namespace AntigravityQuotaCapsule
             DockEdge nearestEdge = DockEdge.None;
             double nearestDist = double.MaxValue;
 
+            // 极克制的丝滑磁阻势阱（不粘手、不抖动、不扭曲文字）
             if (withinX && dTop < SnapFieldRadius)
             {
                 double t = 1.0 - dTop / SnapFieldRadius;
-                finalTop = rawTop + (dockTop - rawTop) * (0.30 * t * t);
+                finalTop = rawTop + (dockTop - rawTop) * (0.22 * t * t);
                 if (dTop < nearestDist) { nearestDist = dTop; nearestEdge = DockEdge.Top; }
             }
             else if (withinX && dBottom < SnapFieldRadius)
             {
                 double t = 1.0 - dBottom / SnapFieldRadius;
-                finalTop = rawTop + (dockBottom - rawTop) * (0.30 * t * t);
+                finalTop = rawTop + (dockBottom - rawTop) * (0.22 * t * t);
                 if (dBottom < nearestDist) { nearestDist = dBottom; nearestEdge = DockEdge.Bottom; }
             }
 
             if (withinY && dLeft < SnapFieldRadius)
             {
                 double t = 1.0 - dLeft / SnapFieldRadius;
-                finalLeft = rawLeft + (dockLeft - rawLeft) * (0.30 * t * t);
+                finalLeft = rawLeft + (dockLeft - rawLeft) * (0.22 * t * t);
                 if (dLeft < nearestDist) { nearestDist = dLeft; nearestEdge = DockEdge.Left; }
             }
             else if (withinY && dRight < SnapFieldRadius)
             {
                 double t = 1.0 - dRight / SnapFieldRadius;
-                finalLeft = rawLeft + (dockRight - rawLeft) * (0.30 * t * t);
+                finalLeft = rawLeft + (dockRight - rawLeft) * (0.22 * t * t);
                 if (dRight < nearestDist) { nearestDist = dRight; nearestEdge = DockEdge.Right; }
             }
+
+            // 限位在可见工作区内，防止拖到屏幕底边/任务栏下导致丢失
+            Rect wa = SystemParameters.WorkArea;
+            if (finalLeft < wa.Left) finalLeft = wa.Left;
+            if (finalLeft > wa.Right - w) finalLeft = Math.Max(wa.Left, wa.Right - w);
+            if (finalTop < wa.Top) finalTop = wa.Top;
+            if (finalTop > wa.Bottom - h) finalTop = Math.Max(wa.Top, wa.Bottom - h);
 
             Left = finalLeft;
             Top = finalTop;
 
-            DockEdge prevEdge = _activeSnapEdge;
             if (nearestEdge != DockEdge.None)
             {
                 double strength = Math.Max(0.0, Math.Min(1.0, 1.0 - nearestDist / SnapFieldRadius));
                 _activeSnapEdge = nearestEdge;
                 _activeSnapStrength = strength;
 
-                ApplyLiquidPullDeformation(nearestEdge, strength);
-                ApplyTheme();
-
                 var overlay = EnsureLiquidOverlay();
-                overlay.UpdateMeniscus(
+                overlay.UpdateEdgeGuide(
                     host,
                     GetCapsuleVisualRect(finalLeft, finalTop),
                     nearestEdge,
@@ -3676,17 +3664,11 @@ namespace AntigravityQuotaCapsule
                     _isDarkTheme
                 );
             }
-            else
+            else if (_activeSnapEdge != DockEdge.None)
             {
-                if (prevEdge != DockEdge.None)
-                {
-                    // 拖出引力场：表面张力拉断，轻弹归位
-                    _activeSnapEdge = DockEdge.None;
-                    _activeSnapStrength = 0.0;
-                    ResetCapsuleStretch(true);
-                    ApplyTheme();
-                    if (_liquidOverlay != null) _liquidOverlay.HideBridgeOnly();
-                }
+                _activeSnapEdge = DockEdge.None;
+                _activeSnapStrength = 0.0;
+                if (_liquidOverlay != null) _liquidOverlay.HideGuideOnly();
             }
         }
 
@@ -3701,20 +3683,25 @@ namespace AntigravityQuotaCapsule
             double h = ActualHeight > 16 ? ActualHeight : 38.0;
 
             double dockTop = host.Top + 1.0;
-            double dockBottom = host.Bottom - h + 2.0;
-            double dockLeft = host.Left + 1.0;
-            double dockRight = host.Right - w - 1.0;
+            double dockBottom = host.Bottom - h - 4.0;
+            double dockLeft = host.Left + 4.0;
+            double dockRight = host.Right - w - 4.0;
 
             double curLeft = Left;
             double curTop = Top;
 
-            bool withinX = curLeft + w >= host.Left - 24 && curLeft <= host.Right + 24;
-            bool withinY = curTop + h >= host.Top - 24 && curTop <= host.Bottom + 24;
+            bool withinX = curLeft + w >= host.Left - 20 && curLeft <= host.Right + 20;
+            bool withinY = curTop + h >= host.Top - 20 && curTop <= host.Bottom + 20;
 
             double targetLeft = curLeft;
             double targetTop = curTop;
             DockEdge primarySnap = DockEdge.None;
             double bestDist = double.MaxValue;
+
+            bool snapTop = false;
+            bool snapBottom = false;
+            bool snapLeft = false;
+            bool snapRight = false;
 
             if (withinX)
             {
@@ -3722,11 +3709,13 @@ namespace AntigravityQuotaCapsule
                 double dBottom = Math.Abs(curTop - dockBottom);
                 if (dTop <= SnapCommitRadius && dTop <= dBottom)
                 {
+                    snapTop = true;
                     targetTop = dockTop;
                     if (dTop < bestDist) { bestDist = dTop; primarySnap = DockEdge.Top; }
                 }
                 else if (dBottom <= SnapCommitRadius)
                 {
+                    snapBottom = true;
                     targetTop = dockBottom;
                     if (dBottom < bestDist) { bestDist = dBottom; primarySnap = DockEdge.Bottom; }
                 }
@@ -3738,11 +3727,13 @@ namespace AntigravityQuotaCapsule
                 double dRight = Math.Abs(curLeft - dockRight);
                 if (dLeft <= SnapCommitRadius && dLeft <= dRight)
                 {
+                    snapLeft = true;
                     targetLeft = dockLeft;
                     if (dLeft < bestDist) { bestDist = dLeft; primarySnap = DockEdge.Left; }
                 }
                 else if (dRight <= SnapCommitRadius)
                 {
+                    snapRight = true;
                     targetLeft = dockRight;
                     if (dRight < bestDist) { bestDist = dRight; primarySnap = DockEdge.Right; }
                 }
@@ -3752,74 +3743,126 @@ namespace AntigravityQuotaCapsule
             _activeSnapStrength = 0.0;
             ApplyTheme();
 
+            // 仅在主动吸附左右边缘时切为竖屏，仅在主动吸附上下边缘时切回横屏；自由拖离保持当前形态不变
+            bool wantVertical = _isVerticalLayout;
+            if (primarySnap == DockEdge.Left || primarySnap == DockEdge.Right)
+            {
+                wantVertical = true;
+            }
+            else if (primarySnap == DockEdge.Top || primarySnap == DockEdge.Bottom)
+            {
+                wantVertical = false;
+            }
+
+            if (wantVertical != _isVerticalLayout)
+            {
+                double centerX = curLeft + w * 0.5;
+                double centerY = curTop + h * 0.5;
+                SetVerticalLayout(wantVertical, animate: true);
+                double newW = ActualWidth > 20 ? ActualWidth : w;
+                double newH = ActualHeight > 16 ? ActualHeight : h;
+
+                Rect wa2 = SystemParameters.WorkArea;
+                if (snapLeft) targetLeft = host.Left + 4.0;
+                else if (snapRight) targetLeft = host.Right - newW - 4.0;
+                else targetLeft = centerX - newW * 0.5;
+
+                if (snapTop) targetTop = host.Top + 1.0;
+                else if (snapBottom) targetTop = host.Bottom - newH - 4.0;
+                else targetTop = centerY - newH * 0.5;
+
+                targetLeft = Math.Max(wa2.Left, Math.Min(wa2.Right - newW, targetLeft));
+                targetTop = Math.Max(wa2.Top, Math.Min(wa2.Bottom - newH, targetTop));
+            }
+
+            SetSavedLayoutState(_activeClient, primarySnap, _isVerticalLayout);
+
             if (primarySnap != DockEdge.None)
             {
-                StartLiquidSnapAnimation(curLeft, curTop, targetLeft, targetTop, host, primarySnap);
+                StartSpringDockAnimation(curLeft, curTop, targetLeft, targetTop, host, primarySnap);
             }
             else
             {
-                ResetCapsuleStretch(true);
-                if (_liquidOverlay != null) _liquidOverlay.HideBridgeOnly();
+                if (_liquidOverlay != null) _liquidOverlay.HideGuideOnly();
                 SaveCurrentPositionToPrefs();
             }
         }
 
-        // 松手后 60fps 液态吸入边缘 -> 触边果冻回弹 -> 绽放双层边缘涟漪光波
-        private void StartLiquidSnapAnimation(double fromLeft, double fromTop, double toLeft, double toTop, Rect host, DockEdge primaryEdge)
+        // 真实阻尼弹簧物理方程（Hooke's Law）吸附：丝滑滑入 -> 极克制 Q 弹微过冲回位 -> 2px 极细高光水线融合
+        private void StartSpringDockAnimation(double fromLeft, double fromTop, double toLeft, double toTop, Rect host, DockEdge primaryEdge)
         {
             StopSnapAnimation();
             _isSnapAnimating = true;
 
             Color accent = GetPrimaryStatusAccentColor();
+            double posX = fromLeft;
+            double posY = fromTop;
+            double velX = 0.0;
+            double velY = 0.0;
+            bool shimmerFired = false;
+
+            // 弹簧刚度与阻尼：轻微过冲约 4%~6%，手感类似 Apple Dynamic Island
+            const double stiffness = 420.0;
+            const double damping = 26.0;
+
             var sw = Stopwatch.StartNew();
-            const double durationMs = 215.0;
+            double lastSec = 0.0;
 
             _snapAnimTimer = new DispatcherTimer(DispatcherPriority.Render)
             {
-                Interval = TimeSpan.FromMilliseconds(12)
+                Interval = TimeSpan.FromMilliseconds(10)
             };
             _snapAnimTimer.Tick += (s, e) =>
             {
-                double p = sw.Elapsed.TotalMilliseconds / durationMs;
-                if (p >= 1.0)
-                {
-                    StopSnapAnimation();
-                    Left = toLeft;
-                    Top = toTop;
-                    SaveCurrentPositionToPrefs();
+                double nowSec = sw.Elapsed.TotalSeconds;
+                double dt = Math.Min(0.032, Math.Max(0.004, nowSec - lastSec));
+                lastSec = nowSec;
 
-                    // 触边瞬间：体积守恒果冻挤压回弹 + 边缘双层液态涟漪光波
-                    PlayJellyBounce(primaryEdge);
-                    var overlay = EnsureLiquidOverlay();
-                    overlay.TriggerContactRipple(
+                double ax = (toLeft - posX) * stiffness - velX * damping;
+                double ay = (toTop - posY) * stiffness - velY * damping;
+                velX += ax * dt;
+                velY += ay * dt;
+                posX += velX * dt;
+                posY += velY * dt;
+
+                Left = posX;
+                Top = posY;
+
+                double dist = Math.Sqrt((toLeft - posX) * (toLeft - posX) + (toTop - posY) * (toTop - posY));
+                double speed = Math.Sqrt(velX * velX + velY * velY);
+
+                // 首次靠近贴边瞬间绽放 2px 极细融合流光水线
+                if (!shimmerFired && dist < 4.0)
+                {
+                    shimmerFired = true;
+                    var ov = EnsureLiquidOverlay();
+                    ov.TriggerMergeShimmer(
                         host,
                         GetCapsuleVisualRect(toLeft, toTop),
                         primaryEdge,
                         accent,
                         _isDarkTheme
                     );
-                    return;
                 }
 
-                // 表面张力加速吸入曲线（前柔后吸，最后轻快触边）
-                double ease = 1.0 - Math.Pow(1.0 - p, 3.0);
-                double curL = fromLeft + (toLeft - fromLeft) * ease;
-                double curT = fromTop + (toTop - fromTop) * ease;
-                Left = curL;
-                Top = curT;
-
-                // 吸入过程中水桥急速变宽融化进边缘
-                double meniscusStrength = Math.Min(1.0, 0.55 + 0.45 * ease);
-                ApplyLiquidPullDeformation(primaryEdge, meniscusStrength * (1.0 - 0.35 * ease));
-                var ov = EnsureLiquidOverlay();
-                ov.UpdateMeniscus(
-                    host,
-                    GetCapsuleVisualRect(curL, curT),
-                    primaryEdge,
-                    meniscusStrength,
-                    accent,
-                    _isDarkTheme
-                );
+                if ((dist < 0.35 && speed < 4.0) || nowSec > 0.75)
+                {
+                    StopSnapAnimation();
+                    Left = toLeft;
+                    Top = toTop;
+                    SaveCurrentPositionToPrefs();
+                    if (!shimmerFired)
+                    {
+                        var ov = EnsureLiquidOverlay();
+                        ov.TriggerMergeShimmer(
+                            host,
+                            GetCapsuleVisualRect(toLeft, toTop),
+                            primaryEdge,
+                            accent,
+                            _isDarkTheme
+                        );
+                    }
+                }
             };
             _snapAnimTimer.Start();
         }
