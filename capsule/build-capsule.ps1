@@ -34,3 +34,10 @@ if ($LASTEXITCODE -ne 0) {
 
 $info = Get-Item $outExe
 Write-Output "编译成功: $($info.FullName) ($([Math]::Round($info.Length / 1KB, 1)) KB)"
+
+# 同步一份到 Codex 自包含插件包目录，确保双市场二进制版本完全一致
+$codexPluginDist = Join-Path $PSScriptRoot "..\plugins\quota-capsule\dist"
+if (Test-Path (Join-Path $PSScriptRoot "..\plugins\quota-capsule")) {
+  New-Item -ItemType Directory -Force -Path $codexPluginDist | Out-Null
+  Copy-Item -Path $outExe -Destination (Join-Path $codexPluginDist "QuotaCapsule.exe") -Force
+}

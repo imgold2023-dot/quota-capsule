@@ -1,0 +1,21 @@
+{
+  "name": "quota-capsule",
+  "displayName": "Quota Capsule",
+  "version": "2.5.4",
+  "description": "Minimal native Windows floating HUD for real-time Antigravity and Codex model quotas, featuring Ghost HUD and Mechanical LED themes with silent auto-updates.",
+  "author": {
+    "name": "imgold2023-dot",
+    "url": "https://github.com/imgold2023-dot"
+  },
+  "homepage": "https://github.com/imgold2023-dot/quota-capsule",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/imgold2023-dot/quota-capsule"
+  },
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check whether Quota Capsule is running on my desktop",
+    "Help me switch Quota Capsule between Ghost HUD and Mechanical LED themes",
+    "Explain how Quota Capsule syncs real-time quotas for Antigravity and Codex"
+  ]
+}

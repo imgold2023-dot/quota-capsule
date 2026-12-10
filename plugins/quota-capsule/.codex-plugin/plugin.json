@@ -1,0 +1,38 @@
+{
+  "name": "quota-capsule",
+  "version": "2.5.4",
+  "description": "Minimal native Windows floating quota HUD for Codex and Antigravity. Automatically attaches to the active client header, syncs real-time remaining quotas, supports animated switching between Ghost HUD and Mechanical LED themes, and stays completely out of the way when switching apps.",
+  "author": {
+    "name": "imgold2023-dot",
+    "url": "https://github.com/imgold2023-dot"
+  },
+  "homepage": "https://github.com/imgold2023-dot/quota-capsule",
+  "repository": "https://github.com/imgold2023-dot/quota-capsule",
+  "license": "MIT",
+  "keywords": [
+    "quota",
+    "usage",
+    "rate-limits",
+    "hud",
+    "windows",
+    "codex",
+    "antigravity"
+  ],
+  "interface": {
+    "displayName": "Quota Capsule",
+    "shortDescription": "Real-time floating quota HUD for Codex & Antigravity (Windows)",
+    "longDescription": "Quota Capsule is a lightweight, zero-Node.js native Windows floating HUD that displays real-time remaining model quotas directly on top of your Codex or Antigravity window header. Features Ghost HUD and Mechanical LED styles with smooth animations, automatic theme adaptation, and silent GitHub Releases auto-updates.",
+    "developerName": "imgold2023-dot",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read"
+    ],
+    "websiteURL": "https://github.com/imgold2023-dot/quota-capsule",
+    "defaultPrompt": [
+      "Ensure the Quota Capsule floating HUD is running"
+    ],
+    "brandColor": "#18181B",
+    "logo": "./assets/logo.svg",
+    "screenshots": []
+  }
+}

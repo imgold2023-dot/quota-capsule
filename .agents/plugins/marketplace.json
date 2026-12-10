@@ -1,0 +1,20 @@
+{
+  "name": "quota-capsule",
+  "interface": {
+    "displayName": "Quota Capsule"
+  },
+  "plugins": [
+    {
+      "name": "quota-capsule",
+      "source": {
+        "source": "local",
+        "path": "./plugins/quota-capsule"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

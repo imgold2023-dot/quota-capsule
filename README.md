@@ -22,14 +22,27 @@
 
 ## 快速使用（Windows 10 / 11）
 
-### 方式一：双击一键安装（推荐，开启双端自动联动）
-直接双击根目录的 **`一键安装.bat`**（或在终端运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`）：
+> **平台与源码透明说明**：本工具为 **Windows 10/11 原生 WPF 桌面悬浮 HUD**（不依赖 Node.js）。完整 C# 源码公开于 `capsule/QuotaCapsule.cs`，可随时通过系统内置 .NET 运行 `.\capsule\build-capsule.ps1` 自行从源码复现编译。
+
+### 方式一：通过 Antigravity 官方插件命令一键安装
+```powershell
+agy plugin install https://github.com/imgold2023-dot/quota-capsule
+```
+
+### 方式二：通过 Codex 官方插件市场命令一键安装
+```powershell
+codex plugin marketplace add imgold2023-dot/quota-capsule
+codex plugin add quota-capsule@quota-capsule
+```
+
+### 方式三：双击本地一键安装（同时配好双端自动联动）
+下载仓库 ZIP 解压后直接双击根目录的 **`一键安装.bat`**（或在终端运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`）：
 - 自动检测并按需安装官方 Antigravity CLI（`agy`）；
 - 自动配置 Antigravity 与 Codex 联动启停；
 - 卸载时直接双击 **`一键卸载.bat`** 即可干净移除。
 
-### 方式二：绿色单文件免安装试用
-直接将 `dist\QuotaCapsule.exe` 发给朋友，双击即可直接运行（无需 Node.js，无需任何脚本）。
+### 方式四：绿色单文件免安装试用
+直接从 [Releases](https://github.com/imgold2023-dot/quota-capsule/releases/latest) 下载 `QuotaCapsule.exe` 双击即可运行（支持后台无感自动更新）。
 
 ## 项目结构
 

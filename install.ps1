@@ -72,26 +72,27 @@ Get-Process -Name "QuotaCapsule" -ErrorAction SilentlyContinue | Stop-Process -F
 Start-Sleep -Milliseconds 350
 
 $pluginRoot = Join-Path $env:USERPROFILE ".gemini\config\plugins\quota-bar"
-$binDir = Join-Path $pluginRoot "bin"
+$distTargetDir = Join-Path $pluginRoot "dist"
 $assetsDir = Join-Path $pluginRoot "assets"
+$agMetaDir = Join-Path $pluginRoot ".antigravity-plugin"
 
-New-Item -ItemType Directory -Force -Path $pluginRoot, $binDir, $assetsDir | Out-Null
+New-Item -ItemType Directory -Force -Path $pluginRoot, $distTargetDir, $assetsDir, $agMetaDir | Out-Null
 
-# 清理旧版面板残留文件（保留根目录避免目录句柄占用报错）
-foreach ($legacy in @("hooks.json", "dist")) {
+# 清理旧版残留文件（保留根目录避免目录句柄占用报错）
+foreach ($legacy in @("hooks.json", "bin")) {
   $legacyPath = Join-Path $pluginRoot $legacy
   if (Test-Path $legacyPath) {
     Remove-Item -Path $legacyPath -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
 
-Copy-Item -Path (Join-Path $rootDir "plugin.json") -Destination (Join-Path $pluginRoot "plugin.json") -Force
+Copy-Item -Path (Join-Path $rootDir ".antigravity-plugin\plugin.json") -Destination (Join-Path $agMetaDir "plugin.json") -Force
 Copy-Item -Path (Join-Path $rootDir "mcp_config.json") -Destination (Join-Path $pluginRoot "mcp_config.json") -Force
 Copy-Item -Path (Join-Path $rootDir "README.md") -Destination (Join-Path $pluginRoot "README.md") -Force
 Copy-Item -Path (Join-Path $rootDir "assets\logo.svg") -Destination (Join-Path $assetsDir "logo.svg") -Force
-Copy-Item -Path $distExe -Destination (Join-Path $binDir "QuotaCapsule.exe") -Force
+Copy-Item -Path $distExe -Destination (Join-Path $distTargetDir "QuotaCapsule.exe") -Force
 
-$capsuleExe = Join-Path $binDir "QuotaCapsule.exe"
+$capsuleExe = Join-Path $distTargetDir "QuotaCapsule.exe"
 Write-Host "已部署至：$capsuleExe" -ForegroundColor Green
 
 # 4. 自动检测并更新 Codex 联动配置（纯 exe 零 Node.js）
@@ -139,6 +140,7 @@ if ($env:ANTIGRAVITY_LS_ADDRESS -and $env:ANTIGRAVITY_CSRF_TOKEN) {
       "x-codeium-csrf-token" = $env:ANTIGRAVITY_CSRF_TOKEN
       "Connect-Protocol-Version" = "1"
     }
+    Invoke-RestMethod -Uri "http://$($env:ANTIGRAVITY_LS_ADDRESS)/exa.language_server_pb.LanguageServerService/RefreshMcpServers" -Method Post -Headers $headers -Body '{"serverName":"quota-capsule_quota"}' | Out-Null
     Invoke-RestMethod -Uri "http://$($env:ANTIGRAVITY_LS_ADDRESS)/exa.language_server_pb.LanguageServerService/RefreshMcpServers" -Method Post -Headers $headers -Body '{"serverName":"quota-bar_quota"}' | Out-Null
     Start-Sleep -Milliseconds 1500
     $refreshedByHost = $true

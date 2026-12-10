@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "quota-capsule": {
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/s",
+        "/c",
+        "./dist/QuotaCapsule.exe",
+        "--mcp-launcher"
+      ],
+      "enabled": true
+    }
+  }
+}
