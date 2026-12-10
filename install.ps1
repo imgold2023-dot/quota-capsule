@@ -130,7 +130,8 @@ if (Test-Path $codexConfig) {
   Write-Host "未检测到本机 Codex 配置文件，已跳过 Codex 联动配置。" -ForegroundColor Gray
 }
 
-# 若当前在 Antigravity 环境内，主动通知刷新 MCP 联动器，确保由宿主常驻托管
+# 若当前在 Antigravity 环境内，优先通知宿主刷新联动器（直接拉起在用户真实交互桌面）
+$refreshedByHost = $false
 if ($env:ANTIGRAVITY_LS_ADDRESS -and $env:ANTIGRAVITY_CSRF_TOKEN) {
   try {
     $headers = @{
@@ -139,17 +140,18 @@ if ($env:ANTIGRAVITY_LS_ADDRESS -and $env:ANTIGRAVITY_CSRF_TOKEN) {
       "Connect-Protocol-Version" = "1"
     }
     Invoke-RestMethod -Uri "http://$($env:ANTIGRAVITY_LS_ADDRESS)/exa.language_server_pb.LanguageServerService/RefreshMcpServers" -Method Post -Headers $headers -Body '{"serverName":"quota-bar_quota"}' | Out-Null
-    Start-Sleep -Milliseconds 1200
+    Start-Sleep -Milliseconds 1500
+    $refreshedByHost = $true
   } catch {
   }
 }
 
-# 若当前有 Antigravity 或 Codex 正在运行且尚未拉起，通过 explorer.exe 脱离终端会话拉起悬浮胶囊
+# 仅在独立桌面环境（非 Antigravity 后台刷新）且尚无实例时，拉起悬浮胶囊
 $agAlive = @(Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue).Count -gt 0
 $cxAlive = @(Get-Process -Name "codex" -ErrorAction SilentlyContinue).Count -gt 0
-if (($agAlive -or $cxAlive) -and @(Get-Process -Name "QuotaCapsule" -ErrorAction SilentlyContinue).Count -eq 0) {
-  Start-Process -FilePath "explorer.exe" -ArgumentList "`"$capsuleExe`""
-  Start-Sleep -Milliseconds 1000
+if (-not $refreshedByHost -and ($agAlive -or $cxAlive) -and @(Get-Process -Name "QuotaCapsule" -ErrorAction SilentlyContinue).Count -eq 0) {
+  Start-Process -FilePath $capsuleExe
+  Start-Sleep -Milliseconds 800
 }
 if (@(Get-Process -Name "QuotaCapsule" -ErrorAction SilentlyContinue).Count -gt 0) {
   Write-Host "`n悬浮胶囊已立即启动并运行中！" -ForegroundColor Green
