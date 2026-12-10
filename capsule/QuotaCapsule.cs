@@ -221,7 +221,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.5.1";
+        public const string CurrentVersion = "2.5.2";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -1200,6 +1200,7 @@ namespace AntigravityQuotaCapsule
         private MenuItem _installAgyMenuItem;
         private MenuItem _loginAgyMenuItem;
         private MenuItem _updateMenuItem;
+        private MenuItem _styleParentMenuItem;
         private MenuItem _styleGhostMenuItem;
         private MenuItem _styleMechMenuItem;
         private ContextMenu _contextMenu;
@@ -1497,18 +1498,23 @@ namespace AntigravityQuotaCapsule
                         if (_contextMenu == null || !_contextMenu.IsOpen) return;
                         try
                         {
-                            var src = PresentationSource.FromVisual(_contextMenu) as HwndSource;
-                            if (src != null)
+                            if (IsPointInsideVisual(_contextMenu, clickX, clickY))
                             {
-                                NativeMethods.RECT menuRect;
-                                if (NativeMethods.GetWindowRect(src.Handle, out menuRect))
+                                return;
+                            }
+                            // 兼容二级子菜单区域：点击展开的二级菜单内部时不提前关闭
+                            if (_styleParentMenuItem != null && _styleParentMenuItem.IsSubmenuOpen)
+                            {
+                                if (IsPointInsideVisual(_styleGhostMenuItem, clickX, clickY) ||
+                                    IsPointInsideVisual(_styleMechMenuItem, clickX, clickY))
                                 {
-                                    bool inside = clickX >= menuRect.Left && clickX <= menuRect.Right &&
-                                                  clickY >= menuRect.Top && clickY <= menuRect.Bottom;
-                                    if (!inside)
-                                    {
-                                        _contextMenu.IsOpen = false;
-                                    }
+                                    return;
+                                }
+                                var popup = _styleParentMenuItem.Template != null
+                                    ? _styleParentMenuItem.Template.FindName("PART_Popup", _styleParentMenuItem) as Popup
+                                    : null;
+                                if (popup != null && popup.Child != null && IsPointInsideVisual(popup.Child, clickX, clickY))
+                                {
                                     return;
                                 }
                             }
@@ -1521,6 +1527,16 @@ namespace AntigravityQuotaCapsule
                 }
             }
             return NativeMethods.CallNextHookEx(_menuDismissHook, nCode, wParam, lParam);
+        }
+
+        private static bool IsPointInsideVisual(Visual visual, int screenX, int screenY)
+        {
+            if (visual == null) return false;
+            var src = PresentationSource.FromVisual(visual) as HwndSource;
+            if (src == null) return false;
+            NativeMethods.RECT r;
+            if (!NativeMethods.GetWindowRect(src.Handle, out r)) return false;
+            return screenX >= r.Left && screenX <= r.Right && screenY >= r.Top && screenY <= r.Bottom;
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
@@ -1694,7 +1710,7 @@ namespace AntigravityQuotaCapsule
 
             _styleGhostMenuItem = new MenuItem
             {
-                Header = "风格：无界融屏 (Ghost)",
+                Header = "无界融屏 (Ghost)",
                 IsCheckable = true,
                 IsChecked = !IsMechanicalStyle(),
                 Style = itemStyle
@@ -1703,12 +1719,20 @@ namespace AntigravityQuotaCapsule
 
             _styleMechMenuItem = new MenuItem
             {
-                Header = "风格：精密刻度 (Mechanical)",
+                Header = "精密刻度 (Mechanical)",
                 IsCheckable = true,
                 IsChecked = IsMechanicalStyle(),
                 Style = itemStyle
             };
             _styleMechMenuItem.Click += (s, e) => SwitchVisualStyleAnimated("mechanical");
+
+            _styleParentMenuItem = new MenuItem
+            {
+                Header = "外观风格",
+                Style = itemStyle
+            };
+            _styleParentMenuItem.Items.Add(_styleGhostMenuItem);
+            _styleParentMenuItem.Items.Add(_styleMechMenuItem);
 
             var alwaysShowItem = new MenuItem
             {
@@ -1755,10 +1779,7 @@ namespace AntigravityQuotaCapsule
             menu.Items.Add(refreshNowItem);
             menu.Items.Add(_installAgyMenuItem);
             menu.Items.Add(_loginAgyMenuItem);
-            menu.Items.Add(CreateModernSeparator());
-            menu.Items.Add(_styleGhostMenuItem);
-            menu.Items.Add(_styleMechMenuItem);
-            menu.Items.Add(CreateModernSeparator());
+            menu.Items.Add(_styleParentMenuItem);
             menu.Items.Add(alwaysShowItem);
             menu.Items.Add(resetPosItem);
             menu.Items.Add(_updateMenuItem);
@@ -1872,12 +1893,21 @@ namespace AntigravityQuotaCapsule
             var fg = new SolidColorBrush(_isDarkTheme
                 ? Color.FromRgb(234, 236, 240)
                 : Color.FromRgb(28, 30, 34));
+            var subArrowFg = new SolidColorBrush(_isDarkTheme
+                ? Color.FromRgb(138, 142, 152)
+                : Color.FromRgb(130, 134, 144));
             var hoverBg = new SolidColorBrush(_isDarkTheme
                 ? Color.FromArgb(26, 255, 255, 255)
                 : Color.FromArgb(16, 0, 0, 0));
             var accent = new SolidColorBrush(_isDarkTheme
                 ? Color.FromRgb(82, 199, 154)
                 : Color.FromRgb(30, 158, 110));
+            var popupBg = new SolidColorBrush(_isDarkTheme
+                ? Color.FromRgb(28, 29, 33)
+                : Color.FromRgb(252, 252, 253));
+            var popupBorder = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(46, 255, 255, 255)
+                : Color.FromArgb(30, 0, 0, 0));
 
             var style = new Style(typeof(MenuItem));
             style.Setters.Add(new Setter(Control.ForegroundProperty, fg));
@@ -1889,16 +1919,19 @@ namespace AntigravityQuotaCapsule
             border.Name = "ItemBorder";
             border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
             border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
-            border.SetValue(Border.PaddingProperty, new Thickness(10, 6, 12, 6));
+            border.SetValue(Border.PaddingProperty, new Thickness(10, 6, 10, 6));
             border.SetValue(Border.MarginProperty, new Thickness(0, 1, 0, 1));
 
             var grid = new FrameworkElementFactory(typeof(Grid));
             var colCheck = new FrameworkElementFactory(typeof(ColumnDefinition));
             colCheck.SetValue(ColumnDefinition.WidthProperty, new GridLength(14));
             var colText = new FrameworkElementFactory(typeof(ColumnDefinition));
-            colText.SetValue(ColumnDefinition.WidthProperty, GridLength.Auto);
+            colText.SetValue(ColumnDefinition.WidthProperty, new GridLength(1, GridUnitType.Star));
+            var colArrow = new FrameworkElementFactory(typeof(ColumnDefinition));
+            colArrow.SetValue(ColumnDefinition.WidthProperty, GridLength.Auto);
             grid.AppendChild(colCheck);
             grid.AppendChild(colText);
+            grid.AppendChild(colArrow);
 
             var checkDot = new FrameworkElementFactory(typeof(Ellipse));
             checkDot.Name = "CheckDot";
@@ -1915,8 +1948,46 @@ namespace AntigravityQuotaCapsule
             content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
             content.SetValue(Grid.ColumnProperty, 1);
 
+            var arrow = new FrameworkElementFactory(typeof(TextBlock));
+            arrow.Name = "SubmenuArrow";
+            arrow.SetValue(TextBlock.TextProperty, "›");
+            arrow.SetValue(TextBlock.FontSizeProperty, 13.0);
+            arrow.SetValue(TextBlock.ForegroundProperty, subArrowFg);
+            arrow.SetValue(FrameworkElement.MarginProperty, new Thickness(14, -1, 0, 0));
+            arrow.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            arrow.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            arrow.SetValue(Grid.ColumnProperty, 2);
+
+            // 二级子菜单原生圆角 Popup
+            var popup = new FrameworkElementFactory(typeof(Popup));
+            popup.Name = "PART_Popup";
+            popup.SetValue(Popup.AllowsTransparencyProperty, true);
+            popup.SetValue(Popup.PlacementProperty, PlacementMode.Right);
+            popup.SetValue(Popup.HorizontalOffsetProperty, 2.0);
+            popup.SetValue(Popup.VerticalOffsetProperty, -4.0);
+            popup.SetValue(Popup.FocusableProperty, false);
+            popup.SetValue(Popup.PopupAnimationProperty, PopupAnimation.Fade);
+            popup.SetBinding(Popup.IsOpenProperty, new System.Windows.Data.Binding("IsSubmenuOpen")
+            {
+                RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)
+            });
+
+            var popupFrame = new FrameworkElementFactory(typeof(Border));
+            popupFrame.SetValue(Border.BackgroundProperty, popupBg);
+            popupFrame.SetValue(Border.BorderBrushProperty, popupBorder);
+            popupFrame.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            popupFrame.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            popupFrame.SetValue(Border.PaddingProperty, new Thickness(4));
+            popupFrame.SetValue(Border.SnapsToDevicePixelsProperty, true);
+
+            var subItems = new FrameworkElementFactory(typeof(ItemsPresenter));
+            popupFrame.AppendChild(subItems);
+            popup.AppendChild(popupFrame);
+
             grid.AppendChild(checkDot);
             grid.AppendChild(content);
+            grid.AppendChild(arrow);
+            grid.AppendChild(popup);
             border.AppendChild(grid);
             template.VisualTree = border;
 
@@ -1927,6 +1998,10 @@ namespace AntigravityQuotaCapsule
             var checkedTrigger = new Trigger { Property = MenuItem.IsCheckedProperty, Value = true };
             checkedTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "CheckDot"));
             template.Triggers.Add(checkedTrigger);
+
+            var hasItemsTrigger = new Trigger { Property = ItemsControl.HasItemsProperty, Value = true };
+            hasItemsTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "SubmenuArrow"));
+            template.Triggers.Add(hasItemsTrigger);
 
             style.Setters.Add(new Setter(Control.TemplateProperty, template));
             return style;
