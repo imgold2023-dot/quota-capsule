@@ -1,7 +1,7 @@
 {
   "name": "quota-capsule",
   "displayName": "Quota Capsule",
-  "version": "2.7.1",
+  "version": "2.8.0",
   "description": "Minimal native Windows floating HUD for real-time Antigravity and Codex model quotas, featuring Ghost HUD and Mechanical LED themes with silent auto-updates.",
   "author": {
     "name": "imgold2023-dot",

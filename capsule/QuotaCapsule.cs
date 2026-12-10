@@ -23,6 +23,54 @@ using Microsoft.Win32;
 
 namespace AntigravityQuotaCapsule
 {
+    // 根据 Windows 系统显示语言自动切换中英双语（zh* -> 简体中文，其他系统语言 -> English）
+    public static class I18n
+    {
+        private static bool _isChinese = DetectSystemChinese();
+
+        public static bool IsChinese
+        {
+            get { return _isChinese; }
+        }
+
+        private static bool DetectSystemChinese()
+        {
+            try
+            {
+                string envLang = Environment.GetEnvironmentVariable("QUOTA_CAPSULE_LANG");
+                if (!string.IsNullOrWhiteSpace(envLang))
+                {
+                    return envLang.Trim().StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+                }
+
+                var ui = System.Globalization.CultureInfo.CurrentUICulture;
+                if (ui != null && !string.IsNullOrEmpty(ui.Name))
+                {
+                    return ui.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+                }
+                var inst = System.Globalization.CultureInfo.InstalledUICulture;
+                if (inst != null && !string.IsNullOrEmpty(inst.Name))
+                {
+                    return inst.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        public static void SetLanguageOverride(bool isChinese)
+        {
+            _isChinese = isChinese;
+        }
+
+        public static string T(string zh, string en)
+        {
+            return _isChinese ? zh : en;
+        }
+    }
+
     public enum HostClient
     {
         None,
@@ -50,6 +98,12 @@ namespace AntigravityQuotaCapsule
 
         [DataMember(Name = "status")]
         public string Status { get; set; }
+
+        [DataMember(Name = "resetAtIso")]
+        public string ResetAtIso { get; set; }
+
+        [DataMember(Name = "secondaryResetAtIso")]
+        public string SecondaryResetAtIso { get; set; }
     }
 
     [DataContract]
@@ -221,7 +275,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.7.1";
+        public const string CurrentVersion = "2.8.0";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -245,13 +299,13 @@ namespace AntigravityQuotaCapsule
                 {
                     if (stream == null)
                     {
-                        res.Error = "远程返回空响应";
+                        res.Error = I18n.T("远程返回空响应", "Empty response from server");
                         return res;
                     }
                     var info = (GithubReleaseInfo)ReleaseSerializer.ReadObject(stream);
                     if (info == null || string.IsNullOrWhiteSpace(info.TagName))
                     {
-                        res.Error = "未解析到版本信息";
+                        res.Error = I18n.T("未解析到版本信息", "Failed to parse version info");
                         return res;
                     }
 
@@ -347,7 +401,7 @@ namespace AntigravityQuotaCapsule
         {
             if (update == null || string.IsNullOrEmpty(update.DownloadUrl))
             {
-                return "当前版本发布页未包含可执行文件附件，请手动前往 GitHub 下载。";
+                return I18n.T("当前版本发布页未包含可执行文件附件，请手动前往 GitHub 下载。", "Executable asset not found in release; please download manually from GitHub.");
             }
 
             string selfExe = Process.GetCurrentProcess().MainModule.FileName;
@@ -370,7 +424,7 @@ namespace AntigravityQuotaCapsule
                 using (var rs = resp.GetResponseStream())
                 using (var fs = new FileStream(stagedNewExe, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    if (rs == null) return "下载流为空";
+                    if (rs == null) return I18n.T("下载流为空", "Empty download stream");
                     rs.CopyTo(fs);
                 }
 
@@ -379,7 +433,7 @@ namespace AntigravityQuotaCapsule
                 if (!fi.Exists || fi.Length < 16384)
                 {
                     try { File.Delete(stagedNewExe); } catch { }
-                    return "下载的文件大小异常，已取消更新。";
+                    return I18n.T("下载的文件大小异常，已取消更新。", "Invalid file size; update aborted.");
                 }
                 using (var fs = new FileStream(stagedNewExe, FileMode.Open, FileAccess.Read))
                 {
@@ -389,7 +443,7 @@ namespace AntigravityQuotaCapsule
                     {
                         fs.Close();
                         try { File.Delete(stagedNewExe); } catch { }
-                        return "下载的文件不是有效的 Windows 程序，已取消更新。";
+                        return I18n.T("下载的文件不是有效的 Windows 程序，已取消更新。", "Downloaded file is not a valid Windows executable; update aborted.");
                     }
                 }
 
@@ -456,7 +510,7 @@ namespace AntigravityQuotaCapsule
             catch (Exception ex)
             {
                 try { if (File.Exists(stagedNewExe)) File.Delete(stagedNewExe); } catch { }
-                return "下载更新失败：" + ex.Message;
+                return I18n.T("下载更新失败：", "Update download failed: ") + ex.Message;
             }
         }
     }
@@ -1197,7 +1251,7 @@ namespace AntigravityQuotaCapsule
             string agyPath = FindAgyExecutable();
             if (string.IsNullOrEmpty(agyPath))
             {
-                empty.Error = "未找到官方 agy CLI";
+                empty.Error = I18n.T("未找到官方 agy CLI", "Official agy CLI not found");
                 return empty;
             }
 
@@ -1212,6 +1266,7 @@ namespace AntigravityQuotaCapsule
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
                     StandardOutputEncoding = Encoding.UTF8,
                     StandardErrorEncoding = Encoding.UTF8
                 };
@@ -1219,7 +1274,7 @@ namespace AntigravityQuotaCapsule
                 proc = Process.Start(psi);
                 if (proc == null)
                 {
-                    empty.Error = "无法启动 agy";
+                    empty.Error = I18n.T("无法启动 agy", "Failed to start agy");
                     return empty;
                 }
 
@@ -1229,7 +1284,7 @@ namespace AntigravityQuotaCapsule
                 if (!proc.WaitForExit(20000))
                 {
                     try { proc.Kill(); } catch { }
-                    empty.Error = "agy 同步超时";
+                    empty.Error = I18n.T("agy 同步超时", "agy sync timed out");
                     return empty;
                 }
 
@@ -1291,7 +1346,7 @@ namespace AntigravityQuotaCapsule
                     return "AGY_AUTH_REQUIRED";
                 }
             }
-            return "agy 返回错误 (" + exitCode + ")";
+            return I18n.T("agy 返回错误 (", "agy returned error (") + exitCode + ")";
         }
 
         public static QuotaSnapshot ParseAgyUsageJson(string rawOutput)
@@ -1307,7 +1362,7 @@ namespace AntigravityQuotaCapsule
             int jsonEnd = rawOutput.LastIndexOf('}');
             if (jsonStart < 0 || jsonEnd <= jsonStart)
             {
-                snap.Error = "未解析到 JSON 输出";
+                snap.Error = I18n.T("未解析到 JSON 输出", "Failed to parse JSON output");
                 return snap;
             }
 
@@ -1317,7 +1372,7 @@ namespace AntigravityQuotaCapsule
                 var parsed = (AgyUsageResponse)AgySerializer.ReadObject(ms);
                 if (parsed == null || parsed.Command == null || parsed.Command.Data == null || parsed.Command.Data.Groups == null)
                 {
-                    snap.Error = "agy 返回结构为空";
+                    snap.Error = I18n.T("agy 返回结构为空", "Empty agy response payload");
                     return snap;
                 }
 
@@ -1370,7 +1425,9 @@ namespace AntigravityQuotaCapsule
                         Subtitle = group.Description,
                         RemainingPercent = primaryPct,
                         SecondaryNote = secondaryNote,
-                        Status = status
+                        Status = status,
+                        ResetAtIso = primary.ResetTime,
+                        SecondaryResetAtIso = (weekly != null && weekly != primary) ? weekly.ResetTime : null
                     });
                 }
 
@@ -1446,14 +1503,14 @@ namespace AntigravityQuotaCapsule
             {
                 if (_disposed)
                 {
-                    return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = "已关闭" };
+                    return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = I18n.T("已关闭", "Closed") };
                 }
 
                 try
                 {
                     if (!EnsureConnected())
                     {
-                        return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = "未找到 Codex CLI" };
+                        return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = I18n.T("未找到 Codex CLI", "Codex CLI not found") };
                     }
 
                     int reqId = ++_nextId;
@@ -1465,7 +1522,7 @@ namespace AntigravityQuotaCapsule
                     if (string.IsNullOrEmpty(respLine))
                     {
                         ResetProcess();
-                        return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = "Codex 额度同步超时" };
+                        return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = I18n.T("Codex 额度同步超时", "Codex quota sync timed out") };
                     }
 
                     return ParseRpcResponse(respLine);
@@ -1498,7 +1555,7 @@ namespace AntigravityQuotaCapsule
                 var rpc = (CodexLiveRpcResponse)RpcSerializer.ReadObject(ms);
                 if (rpc == null || rpc.Result == null)
                 {
-                    snap.Error = "Codex 返回空结果";
+                    snap.Error = I18n.T("Codex 返回空结果", "Empty Codex response");
                     return snap;
                 }
 
@@ -1574,13 +1631,18 @@ namespace AntigravityQuotaCapsule
             string winLabel = FormatWindowLabel(limit.WindowDurationMins);
             string status = remaining >= 50 ? "healthy" : (remaining >= 20 ? "warning" : "critical");
 
+            string resetIso = limit.ResetsAt > 0
+                ? UnixEpoch.AddSeconds(limit.ResetsAt).ToString("o")
+                : null;
+
             return new QuotaPool
             {
                 Id = id,
                 Name = prefix,
                 SecondaryNote = string.IsNullOrEmpty(winLabel) ? null : winLabel,
                 RemainingPercent = remaining,
-                Status = status
+                Status = status,
+                ResetAtIso = resetIso
             };
         }
 
@@ -1617,6 +1679,7 @@ namespace AntigravityQuotaCapsule
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
@@ -1766,15 +1829,17 @@ namespace AntigravityQuotaCapsule
         Micro
     }
 
-    // 独立透明无焦点液态吸附光丝层：极简克制，仅在拖拽进入边缘吸附区及触边融合瞬间显示，鼠标完全穿透
+    // 独立透明无焦点边缘光影层：采用五段羽化极光丝带渐变 + 半月形边缘漫反射光晕（零硬边、鼠标完全穿透）
     public sealed class LiquidDockOverlay : Window
     {
         private readonly Canvas _canvas;
-        private readonly Border _guidePill;
-        private readonly Border _guideCore;
-        private readonly Border _mergeWave;
-        private readonly Border _mergeCore;
+        private readonly Ellipse _ambientBloom;
+        private readonly Border _auroraRibbon;
+        private readonly Border _pearlFilament;
+        private readonly Border _mergeRibbon;
+        private readonly Border _mergeFilament;
         private bool _isPlayingMerge = false;
+        private bool _hasShownOnce = false;
         private int _mergeGen = 0;
 
         public LiquidDockOverlay()
@@ -1797,47 +1862,68 @@ namespace AntigravityQuotaCapsule
                 ClipToBounds = true
             };
 
-            // 预吸附极细柔和底光丝（2.5px）
-            _guidePill = new Border
+            // 边缘向窗口内壁漫反射的半月形极光柔光晕（极克制立体光影）
+            _ambientBloom = new Ellipse
             {
-                CornerRadius = new CornerRadius(2),
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+
+            // 五段羽化极光主丝带（两头完全渐隐透明，绝无生硬截断）
+            _auroraRibbon = new Border
+            {
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                Effect = new BlurEffect { Radius = 4.5 }
+            };
+
+            // 中心高光白金细丝（1.2px 极细腻玻璃折射边）
+            _pearlFilament = new Border
+            {
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+
+            // 触边融合瞬间双向舒展的羽化极光波
+            _mergeRibbon = new Border
+            {
                 IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed,
                 Effect = new BlurEffect { Radius = 5.5 }
             };
 
-            // 预吸附锐利液态高光芯（1.5px）
-            _guideCore = new Border
+            // 触边融合瞬间的高亮折射光刃
+            _mergeFilament = new Border
             {
-                CornerRadius = new CornerRadius(1),
                 IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed
             };
 
-            // 触边融合展开的液态柔光水线
-            _mergeWave = new Border
-            {
-                CornerRadius = new CornerRadius(2),
-                IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed,
-                Effect = new BlurEffect { Radius = 6.0 }
-            };
-
-            // 触边融合瞬间的高亮核心细丝
-            _mergeCore = new Border
-            {
-                CornerRadius = new CornerRadius(1),
-                IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed
-            };
-
-            _canvas.Children.Add(_guidePill);
-            _canvas.Children.Add(_guideCore);
-            _canvas.Children.Add(_mergeWave);
-            _canvas.Children.Add(_mergeCore);
+            _canvas.Children.Add(_ambientBloom);
+            _canvas.Children.Add(_auroraRibbon);
+            _canvas.Children.Add(_pearlFilament);
+            _canvas.Children.Add(_mergeRibbon);
+            _canvas.Children.Add(_mergeFilament);
             Content = _canvas;
 
             SourceInitialized += OnOverlaySourceInitialized;
+        }
+
+        private static LinearGradientBrush CreateFeatheredBrush(Color edgeTint, Color centerCore, double opacityScale, bool horizontal)
+        {
+            var g = new LinearGradientBrush
+            {
+                StartPoint = horizontal ? new Point(0.0, 0.5) : new Point(0.5, 0.0),
+                EndPoint = horizontal ? new Point(1.0, 0.5) : new Point(0.5, 1.0)
+            };
+            byte aMid = (byte)Math.Min(255, Math.Round(155 * opacityScale));
+            byte aCore = (byte)Math.Min(255, Math.Round(245 * opacityScale));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(0, edgeTint.R, edgeTint.G, edgeTint.B), 0.0));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(aMid, edgeTint.R, edgeTint.G, edgeTint.B), 0.22));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(aCore, centerCore.R, centerCore.G, centerCore.B), 0.50));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(aMid, edgeTint.R, edgeTint.G, edgeTint.B), 0.78));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(0, edgeTint.R, edgeTint.G, edgeTint.B), 1.0));
+            return g;
         }
 
         private void OnOverlaySourceInitialized(object sender, EventArgs e)
@@ -1858,7 +1944,12 @@ namespace AntigravityQuotaCapsule
             if (Math.Abs(Width - hostBoundsDip.Width) > 0.5) Width = Math.Max(10, hostBoundsDip.Width);
             if (Math.Abs(Height - hostBoundsDip.Height) > 0.5) Height = Math.Max(10, hostBoundsDip.Height);
 
-            if (Visibility != Visibility.Visible)
+            if (!_hasShownOnce)
+            {
+                _hasShownOnce = true;
+                Show();
+            }
+            else if (Visibility != Visibility.Visible)
             {
                 Visibility = Visibility.Visible;
             }
@@ -1874,8 +1965,8 @@ namespace AntigravityQuotaCapsule
             }
         }
 
-        // 拖拽靠近边缘时：在边缘正对胶囊处浮现极细液态吸附光丝，随距离丝滑延展变亮
-        public void UpdateEdgeGuide(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, double strength, Color accent, bool isDark)
+        // 拖拽靠近边缘时：在目标边缘自然折射出五段羽化极光丝带 + 半月形漫反射柔光
+        public void UpdateEdgeGuide(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, double strength, bool isLatched, Color accent, bool isDark)
         {
             if (edge == DockEdge.None || strength <= 0.02)
             {
@@ -1884,59 +1975,96 @@ namespace AntigravityQuotaCapsule
             }
 
             EnsureBounds(hostBoundsDip);
-            double t = Math.Max(0.0, Math.Min(1.0, strength));
+            double t = isLatched ? 1.0 : Math.Max(0.0, Math.Min(1.0, strength));
             double easeT = t * t * (3.0 - 2.0 * t);
 
             double cx = (capsuleVisualRectDip.Left + capsuleVisualRectDip.Right) * 0.5 - hostBoundsDip.Left;
             double cy = (capsuleVisualRectDip.Top + capsuleVisualRectDip.Bottom) * 0.5 - hostBoundsDip.Top;
-            double capW = Math.Max(40.0, capsuleVisualRectDip.Width);
-            double capH = Math.Max(20.0, capsuleVisualRectDip.Height);
+            double capW = Math.Max(46.0, capsuleVisualRectDip.Width);
+            double capH = Math.Max(22.0, capsuleVisualRectDip.Height);
+            bool horiz = (edge == DockEdge.Top || edge == DockEdge.Bottom);
 
-            Color coreColor = isDark ? Color.FromRgb(238, 250, 255) : accent;
-            var glowBrush = new SolidColorBrush(Color.FromArgb((byte)(170 * easeT), accent.R, accent.G, accent.B));
-            var coreBrush = new SolidColorBrush(Color.FromArgb((byte)((isDark ? 210 : 185) * easeT), coreColor.R, coreColor.G, coreColor.B));
+            // 高级冷白/星光色与状态主色融合，避免廉价纯绿硬条
+            Color pearl = isDark ? Color.FromRgb(236, 248, 255) : Color.FromRgb(255, 255, 255);
+            Color softTint = Color.FromRgb(
+                (byte)(accent.R * 0.72 + pearl.R * 0.28),
+                (byte)(accent.G * 0.72 + pearl.G * 0.28),
+                (byte)(accent.B * 0.72 + pearl.B * 0.28)
+            );
 
-            _guidePill.Background = glowBrush;
-            _guideCore.Background = coreBrush;
+            double ribbonOp = (isLatched ? 0.92 : 0.68) * easeT;
+            double coreOp = (isLatched ? 0.98 : 0.72) * easeT;
 
-            if (edge == DockEdge.Top || edge == DockEdge.Bottom)
+            _auroraRibbon.Background = CreateFeatheredBrush(accent, softTint, ribbonOp, horiz);
+            _pearlFilament.Background = CreateFeatheredBrush(softTint, isDark ? pearl : accent, coreOp, horiz);
+
+            // 半月形漫反射光晕（向窗口内壁极克制散射）
+            byte bloomA = (byte)Math.Round((isDark ? (isLatched ? 72 : 46) : (isLatched ? 52 : 32)) * easeT);
+            var bloomBrush = new RadialGradientBrush
             {
-                double len = 26.0 + (capW * 0.88 - 26.0) * easeT;
-                double coreLen = len * 0.62;
-                double y = edge == DockEdge.Top ? 0.5 : (hostBoundsDip.Height - 3.5);
+                Center = new Point(0.5, 0.5),
+                GradientOrigin = new Point(0.5, 0.5),
+                RadiusX = 0.5,
+                RadiusY = 0.5
+            };
+            bloomBrush.GradientStops.Add(new GradientStop(Color.FromArgb(bloomA, softTint.R, softTint.G, softTint.B), 0.0));
+            bloomBrush.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(bloomA * 0.35), accent.R, accent.G, accent.B), 0.55));
+            bloomBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), 1.0));
+            _ambientBloom.Fill = bloomBrush;
 
-                _guidePill.Width = len;
-                _guidePill.Height = 3.0;
-                Canvas.SetLeft(_guidePill, cx - len * 0.5);
-                Canvas.SetTop(_guidePill, y);
+            if (horiz)
+            {
+                double len = 48.0 + (capW * (isLatched ? 1.32 : 1.08) - 48.0) * easeT;
+                double coreLen = len * 0.74;
+                double ribbonH = isLatched ? 3.2 : 2.4;
+                double coreH = isLatched ? 1.4 : 1.1;
+                double edgeY = edge == DockEdge.Top ? 0.0 : hostBoundsDip.Height;
 
-                _guideCore.Width = coreLen;
-                _guideCore.Height = 1.5;
-                Canvas.SetLeft(_guideCore, cx - coreLen * 0.5);
-                Canvas.SetTop(_guideCore, edge == DockEdge.Top ? 0.5 : (hostBoundsDip.Height - 2.0));
+                _ambientBloom.Width = len * 1.18;
+                _ambientBloom.Height = isLatched ? 34.0 : 24.0;
+                Canvas.SetLeft(_ambientBloom, cx - _ambientBloom.Width * 0.5);
+                Canvas.SetTop(_ambientBloom, edgeY - _ambientBloom.Height * 0.5);
+
+                _auroraRibbon.Width = len;
+                _auroraRibbon.Height = ribbonH;
+                Canvas.SetLeft(_auroraRibbon, cx - len * 0.5);
+                Canvas.SetTop(_auroraRibbon, edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - ribbonH));
+
+                _pearlFilament.Width = coreLen;
+                _pearlFilament.Height = coreH;
+                Canvas.SetLeft(_pearlFilament, cx - coreLen * 0.5);
+                Canvas.SetTop(_pearlFilament, edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - coreH));
             }
             else
             {
-                double len = 16.0 + (capH * 1.15 - 16.0) * easeT;
-                double coreLen = len * 0.62;
-                double x = edge == DockEdge.Left ? 0.5 : (hostBoundsDip.Width - 3.5);
+                double len = 34.0 + (capH * (isLatched ? 1.55 : 1.25) - 34.0) * easeT;
+                double coreLen = len * 0.74;
+                double ribbonW = isLatched ? 3.2 : 2.4;
+                double coreW = isLatched ? 1.4 : 1.1;
+                double edgeX = edge == DockEdge.Left ? 0.0 : hostBoundsDip.Width;
 
-                _guidePill.Width = 3.0;
-                _guidePill.Height = len;
-                Canvas.SetLeft(_guidePill, x);
-                Canvas.SetTop(_guidePill, cy - len * 0.5);
+                _ambientBloom.Width = isLatched ? 34.0 : 24.0;
+                _ambientBloom.Height = len * 1.18;
+                Canvas.SetLeft(_ambientBloom, edgeX - _ambientBloom.Width * 0.5);
+                Canvas.SetTop(_ambientBloom, cy - _ambientBloom.Height * 0.5);
 
-                _guideCore.Width = 1.5;
-                _guideCore.Height = coreLen;
-                Canvas.SetLeft(_guideCore, edge == DockEdge.Left ? 0.5 : (hostBoundsDip.Width - 2.0));
-                Canvas.SetTop(_guideCore, cy - coreLen * 0.5);
+                _auroraRibbon.Width = ribbonW;
+                _auroraRibbon.Height = len;
+                Canvas.SetLeft(_auroraRibbon, edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - ribbonW));
+                Canvas.SetTop(_auroraRibbon, cy - len * 0.5);
+
+                _pearlFilament.Width = coreW;
+                _pearlFilament.Height = coreLen;
+                Canvas.SetLeft(_pearlFilament, edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - coreW));
+                Canvas.SetTop(_pearlFilament, cy - coreLen * 0.5);
             }
 
-            _guidePill.Visibility = Visibility.Visible;
-            _guideCore.Visibility = Visibility.Visible;
+            _ambientBloom.Visibility = Visibility.Visible;
+            _auroraRibbon.Visibility = Visibility.Visible;
+            _pearlFilament.Visibility = Visibility.Visible;
         }
 
-        // 触边融合瞬间：极细高光水线沿边缘向两侧丝滑舒展并融化消散（300ms）
+        // 触边落锁瞬间：两头羽化极光光刃沿边缘向两侧优雅舒展并融化消散（380ms QuarticEaseOut）
         public void TriggerMergeShimmer(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, Color accent, bool isDark)
         {
             if (edge == DockEdge.None)
@@ -1957,45 +2085,51 @@ namespace AntigravityQuotaCapsule
             double capH = Math.Max(22.0, capsuleVisualRectDip.Height);
             bool horiz = (edge == DockEdge.Top || edge == DockEdge.Bottom);
 
-            Color coreColor = isDark ? Color.FromRgb(245, 252, 255) : accent;
-            _mergeWave.Background = new SolidColorBrush(Color.FromArgb(215, accent.R, accent.G, accent.B));
-            _mergeCore.Background = new SolidColorBrush(Color.FromArgb(245, coreColor.R, coreColor.G, coreColor.B));
-            _mergeWave.Visibility = Visibility.Visible;
-            _mergeCore.Visibility = Visibility.Visible;
+            Color pearl = isDark ? Color.FromRgb(245, 252, 255) : Color.FromRgb(255, 255, 255);
+            Color softTint = Color.FromRgb(
+                (byte)(accent.R * 0.65 + pearl.R * 0.35),
+                (byte)(accent.G * 0.65 + pearl.G * 0.35),
+                (byte)(accent.B * 0.65 + pearl.B * 0.35)
+            );
 
-            var durWave = TimeSpan.FromMilliseconds(340);
-            var durCore = TimeSpan.FromMilliseconds(240);
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            _mergeRibbon.Background = CreateFeatheredBrush(accent, softTint, 0.95, horiz);
+            _mergeFilament.Background = CreateFeatheredBrush(softTint, isDark ? pearl : accent, 1.0, horiz);
+            _mergeRibbon.Visibility = Visibility.Visible;
+            _mergeFilament.Visibility = Visibility.Visible;
+
+            var durWave = TimeSpan.FromMilliseconds(390);
+            var durCore = TimeSpan.FromMilliseconds(280);
+            var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
 
             if (horiz)
             {
-                double startLen = capW * 0.45;
-                double endLen = Math.Max(capW * 1.45, 220.0);
-                double yWave = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - 3.5);
-                double yCore = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - 1.8);
+                double startLen = capW * 0.65;
+                double endLen = Math.Max(capW * 1.95, 280.0);
+                double yWave = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - 3.2);
+                double yCore = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - 1.5);
 
-                _mergeWave.Height = 3.5;
-                Canvas.SetTop(_mergeWave, yWave);
-                _mergeCore.Height = 1.8;
-                Canvas.SetTop(_mergeCore, yCore);
+                _mergeRibbon.Height = 3.2;
+                Canvas.SetTop(_mergeRibbon, yWave);
+                _mergeFilament.Height = 1.5;
+                Canvas.SetTop(_mergeFilament, yCore);
 
-                AnimateHorizontalFilament(_mergeWave, cx, startLen, endLen, 0.92, durWave, ease, gen, true);
-                AnimateHorizontalFilament(_mergeCore, cx, startLen * 0.65, endLen * 0.82, 0.95, durCore, ease, gen, false);
+                AnimateHorizontalFilament(_mergeRibbon, cx, startLen, endLen, 0.95, durWave, ease, gen, true);
+                AnimateHorizontalFilament(_mergeFilament, cx, startLen * 0.72, endLen * 0.86, 1.0, durCore, ease, gen, false);
             }
             else
             {
-                double startLen = capH * 0.55;
-                double endLen = Math.Max(capH * 3.6, 130.0);
-                double xWave = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - 3.5);
-                double xCore = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - 1.8);
+                double startLen = capH * 0.75;
+                double endLen = Math.Max(capH * 3.8, 170.0);
+                double xWave = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - 3.2);
+                double xCore = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - 1.5);
 
-                _mergeWave.Width = 3.5;
-                Canvas.SetLeft(_mergeWave, xWave);
-                _mergeCore.Width = 1.8;
-                Canvas.SetLeft(_mergeCore, xCore);
+                _mergeRibbon.Width = 3.2;
+                Canvas.SetLeft(_mergeRibbon, xWave);
+                _mergeFilament.Width = 1.5;
+                Canvas.SetLeft(_mergeFilament, xCore);
 
-                AnimateVerticalFilament(_mergeWave, cy, startLen, endLen, 0.92, durWave, ease, gen, true);
-                AnimateVerticalFilament(_mergeCore, cy, startLen * 0.65, endLen * 0.82, 0.95, durCore, ease, gen, false);
+                AnimateVerticalFilament(_mergeRibbon, cy, startLen, endLen, 0.95, durWave, ease, gen, true);
+                AnimateVerticalFilament(_mergeFilament, cy, startLen * 0.72, endLen * 0.86, 1.0, durCore, ease, gen, false);
             }
         }
 
@@ -2031,9 +2165,9 @@ namespace AntigravityQuotaCapsule
         {
             if (gen != _mergeGen) return;
             _isPlayingMerge = false;
-            _mergeWave.Visibility = Visibility.Collapsed;
-            _mergeCore.Visibility = Visibility.Collapsed;
-            if (_guidePill.Visibility != Visibility.Visible)
+            _mergeRibbon.Visibility = Visibility.Collapsed;
+            _mergeFilament.Visibility = Visibility.Collapsed;
+            if (_auroraRibbon.Visibility != Visibility.Visible)
             {
                 Visibility = Visibility.Hidden;
             }
@@ -2041,8 +2175,9 @@ namespace AntigravityQuotaCapsule
 
         public void HideGuideOnly()
         {
-            _guidePill.Visibility = Visibility.Collapsed;
-            _guideCore.Visibility = Visibility.Collapsed;
+            _ambientBloom.Visibility = Visibility.Collapsed;
+            _auroraRibbon.Visibility = Visibility.Collapsed;
+            _pearlFilament.Visibility = Visibility.Collapsed;
             if (!_isPlayingMerge && Visibility == Visibility.Visible)
             {
                 Visibility = Visibility.Hidden;
@@ -2053,10 +2188,11 @@ namespace AntigravityQuotaCapsule
         {
             _mergeGen++;
             _isPlayingMerge = false;
-            _guidePill.Visibility = Visibility.Collapsed;
-            _guideCore.Visibility = Visibility.Collapsed;
-            _mergeWave.Visibility = Visibility.Collapsed;
-            _mergeCore.Visibility = Visibility.Collapsed;
+            _ambientBloom.Visibility = Visibility.Collapsed;
+            _auroraRibbon.Visibility = Visibility.Collapsed;
+            _pearlFilament.Visibility = Visibility.Collapsed;
+            _mergeRibbon.Visibility = Visibility.Collapsed;
+            _mergeFilament.Visibility = Visibility.Collapsed;
             if (Visibility == Visibility.Visible)
             {
                 Visibility = Visibility.Hidden;
@@ -2074,6 +2210,7 @@ namespace AntigravityQuotaCapsule
         private readonly string _prefsPath;
         private CapsulePrefs _prefs;
 
+        private Grid _outerGrid;
         private Border _capsuleBorder;
         private ScaleTransform _capsuleScale;
         private TranslateTransform _capsuleTranslate;
@@ -2087,6 +2224,11 @@ namespace AntigravityQuotaCapsule
         private MenuItem _styleMechMenuItem;
         private MenuItem _microModeMenuItem;
         private ContextMenu _contextMenu;
+        private Popup _hoverCardPopup;
+        private Border _hoverCardBorder;
+        private TranslateTransform _hoverCardTranslate;
+        private StackPanel _hoverCardContent;
+        private DispatcherTimer _hoverShowTimer;
         private IntPtr _menuDismissHook = IntPtr.Zero;
         private NativeMethods.LowLevelMouseProc _menuDismissProc;
 
@@ -2120,6 +2262,7 @@ namespace AntigravityQuotaCapsule
         private int _consecutiveDodges = 0;
         private readonly Random _dodgeRng = new Random();
         private DockEdge _activeSnapEdge = DockEdge.None;
+        private DockEdge _latchedEdge = DockEdge.None;
         private double _activeSnapStrength = 0.0;
         private LiquidDockOverlay _liquidOverlay;
         private DispatcherTimer _snapAnimTimer;
@@ -2166,6 +2309,7 @@ namespace AntigravityQuotaCapsule
             _isVerticalLayout = IsSavedVerticalLayout(_activeClient);
             _displayDensity = _prefs.ForceMicroMode ? DisplayDensity.Micro : DisplayDensity.Full;
             BuildVisualTree();
+            BuildHoverCardPopup();
             BuildContextMenu();
 
             SourceInitialized += OnSourceInitialized;
@@ -2356,6 +2500,7 @@ namespace AntigravityQuotaCapsule
 
         private void OnWindowClosed(object sender, EventArgs e)
         {
+            HideHoverCard(immediate: true);
             StopSnapAnimation();
             if (_liquidOverlay != null)
             {
@@ -2474,7 +2619,7 @@ namespace AntigravityQuotaCapsule
         private void BuildVisualTree()
         {
             // 预留适度外边距承载精密刻度模式的柔和投影与切换微缩放动画
-            var outerGrid = new Grid { Margin = new Thickness(7, 5, 7, 8) };
+            _outerGrid = new Grid { Margin = new Thickness(7, 5, 7, 8) };
 
             _mechanicalShadow = new DropShadowEffect
             {
@@ -2508,11 +2653,13 @@ namespace AntigravityQuotaCapsule
             {
                 _isHovered = true;
                 ApplyTheme();
+                ScheduleHoverCardShow();
             };
             _capsuleBorder.MouseLeave += (s, e) =>
             {
                 _isHovered = false;
                 ApplyTheme();
+                HideHoverCard(immediate: false);
             };
 
             _poolsPanel = new StackPanel
@@ -2522,10 +2669,427 @@ namespace AntigravityQuotaCapsule
             };
 
             _capsuleBorder.Child = _poolsPanel;
-            outerGrid.Children.Add(_capsuleBorder);
-            Content = outerGrid;
+            _outerGrid.Children.Add(_capsuleBorder);
+            Content = _outerGrid;
 
             ApplyTheme();
+        }
+
+        // 构建悬停 0.4s 滑出的「满血重置倒计时」极简微卡（鼠标穿透、不抢焦点、靠近底边自动向上翻转）
+        private void BuildHoverCardPopup()
+        {
+            _hoverCardTranslate = new TranslateTransform(0, 0);
+            _hoverCardContent = new StackPanel
+            {
+                Orientation = Orientation.Vertical
+            };
+
+            _hoverCardBorder = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 9, 12, 9),
+                MinWidth = 220,
+                Margin = new Thickness(6, 4, 6, 8),
+                SnapsToDevicePixels = true,
+                IsHitTestVisible = false,
+                RenderTransform = _hoverCardTranslate,
+                Child = _hoverCardContent,
+                Effect = new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 14,
+                    ShadowDepth = 3,
+                    Opacity = 0.30,
+                    Direction = 270
+                }
+            };
+
+            _hoverCardPopup = new Popup
+            {
+                Child = _hoverCardBorder,
+                PlacementTarget = _capsuleBorder,
+                Placement = PlacementMode.Bottom,
+                VerticalOffset = 6,
+                AllowsTransparency = true,
+                Focusable = false,
+                StaysOpen = true,
+                IsHitTestVisible = false,
+                PopupAnimation = PopupAnimation.None
+            };
+            if (_outerGrid != null)
+            {
+                _outerGrid.Children.Add(_hoverCardPopup);
+            }
+
+            _hoverShowTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(400)
+            };
+            _hoverShowTimer.Tick += (s, e) =>
+            {
+                _hoverShowTimer.Stop();
+                if (_isHovered && !_isDragging && (_contextMenu == null || !_contextMenu.IsOpen))
+                {
+                    ShowHoverCard();
+                }
+            };
+        }
+
+        private void ScheduleHoverCardShow()
+        {
+            if (_isDragging || (_contextMenu != null && _contextMenu.IsOpen)) return;
+            if (_hoverShowTimer == null) return;
+            _hoverShowTimer.Stop();
+            _hoverShowTimer.Start();
+        }
+
+        private void ShowHoverCard()
+        {
+            if (_hoverCardPopup == null || _hoverCardBorder == null) return;
+            PopulateHoverCard();
+
+            _hoverCardBorder.BeginAnimation(UIElement.OpacityProperty, null);
+            _hoverCardTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            _hoverCardBorder.Opacity = 0.2;
+            _hoverCardTranslate.Y = -4.0;
+
+            _hoverCardPopup.IsOpen = true;
+
+            var popSrc = PresentationSource.FromVisual(_hoverCardBorder) as HwndSource;
+            if (popSrc != null && popSrc.Handle != IntPtr.Zero)
+            {
+                int popEx = NativeMethods.GetWindowLong(popSrc.Handle, NativeMethods.GWL_EXSTYLE);
+                NativeMethods.SetWindowLong(
+                    popSrc.Handle,
+                    NativeMethods.GWL_EXSTYLE,
+                    popEx | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TRANSPARENT
+                );
+                NativeMethods.SetWindowPos(
+                    popSrc.Handle,
+                    NativeMethods.HWND_TOPMOST,
+                    0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
+                );
+            }
+
+            var dur = TimeSpan.FromMilliseconds(170);
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var opAnim = new DoubleAnimation(0.2, 1.0, dur) { EasingFunction = ease };
+            var yAnim = new DoubleAnimation(-4.0, 0.0, dur) { EasingFunction = ease };
+            opAnim.Completed += (s, e) =>
+            {
+                _hoverCardBorder.BeginAnimation(UIElement.OpacityProperty, null);
+                _hoverCardTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                _hoverCardBorder.Opacity = 1.0;
+                _hoverCardTranslate.Y = 0.0;
+            };
+            _hoverCardBorder.BeginAnimation(UIElement.OpacityProperty, opAnim);
+            _hoverCardTranslate.BeginAnimation(TranslateTransform.YProperty, yAnim);
+        }
+
+        private void HideHoverCard(bool immediate)
+        {
+            if (_hoverShowTimer != null) _hoverShowTimer.Stop();
+            if (_hoverCardPopup == null || !_hoverCardPopup.IsOpen) return;
+
+            if (immediate)
+            {
+                _hoverCardBorder.BeginAnimation(UIElement.OpacityProperty, null);
+                _hoverCardTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                _hoverCardPopup.IsOpen = false;
+                return;
+            }
+
+            var dur = TimeSpan.FromMilliseconds(120);
+            var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+            var fade = new DoubleAnimation(_hoverCardBorder.Opacity, 0.0, dur) { EasingFunction = ease };
+            fade.Completed += (s, e) =>
+            {
+                if (!_isHovered && _hoverCardPopup != null)
+                {
+                    _hoverCardPopup.IsOpen = false;
+                }
+            };
+            _hoverCardBorder.BeginAnimation(UIElement.OpacityProperty, fade);
+            _hoverCardTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(_hoverCardTranslate.Y, -3.0, dur) { EasingFunction = ease });
+        }
+
+        private void PopulateHoverCard()
+        {
+            _hoverCardContent.Children.Clear();
+
+            _hoverCardBorder.Background = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(246, 24, 25, 30)
+                : Color.FromArgb(250, 252, 252, 254));
+            _hoverCardBorder.BorderBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(40, 255, 255, 255)
+                : Color.FromArgb(28, 0, 0, 0));
+
+            var titleBrush = new SolidColorBrush(_isDarkTheme ? Color.FromRgb(166, 170, 184) : Color.FromRgb(92, 96, 108));
+            var mutedBrush = new SolidColorBrush(_isDarkTheme ? Color.FromRgb(112, 116, 130) : Color.FromRgb(140, 144, 158));
+            var nameBrush = new SolidColorBrush(_isDarkTheme ? Color.FromRgb(234, 236, 242) : Color.FromRgb(26, 28, 34));
+            var sepBrush = new SolidColorBrush(_isDarkTheme ? Color.FromArgb(22, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0));
+            var badgeBg = new SolidColorBrush(_isDarkTheme ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(12, 0, 0, 0));
+
+            QuotaSnapshot snap = _activeClient == HostClient.Codex ? _codexSnapshot : _antigravitySnapshot;
+            DateTime lastSync = _activeClient == HostClient.Codex ? _lastCodexPollUtc : _lastAgPollUtc;
+
+            // 顶行：客户端名 + 同步时间
+            var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 7) };
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var clientTitle = new TextBlock
+            {
+                Text = _activeClient == HostClient.Codex
+                    ? I18n.T("CODEX 额度详情", "CODEX QUOTA")
+                    : I18n.T("ANTIGRAVITY 额度详情", "ANTIGRAVITY QUOTA"),
+                FontFamily = UiFont,
+                FontSize = 10.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = titleBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(clientTitle, 0);
+            topGrid.Children.Add(clientTitle);
+
+            var syncTb = new TextBlock
+            {
+                Text = FormatSyncAgo(lastSync, snap != null ? snap.FetchedAt : null),
+                FontFamily = UiFont,
+                FontSize = 9.8,
+                Foreground = mutedBrush,
+                Margin = new Thickness(12, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(syncTb, 1);
+            topGrid.Children.Add(syncTb);
+            _hoverCardContent.Children.Add(topGrid);
+
+            _hoverCardContent.Children.Add(new Border { Height = 1, Background = sepBrush, Margin = new Thickness(0, 0, 0, 7) });
+
+            if (snap == null || !snap.Ok || snap.Pools == null || snap.Pools.Count == 0)
+            {
+                _hoverCardContent.Children.Add(new TextBlock
+                {
+                    Text = I18n.T("正在从官方通道同步实时额度与重置时间…", "Syncing live quota and reset schedule…"),
+                    FontFamily = UiFont,
+                    FontSize = 11,
+                    Foreground = mutedBrush
+                });
+                return;
+            }
+
+            for (int i = 0; i < snap.Pools.Count; i++)
+            {
+                QuotaPool pool = snap.Pools[i];
+                int clamped = Math.Max(0, Math.Min(100, pool.RemainingPercent));
+                Color accent = GetAccentColor(pool.Status);
+                string poolName = string.IsNullOrWhiteSpace(pool.Name) ? "Model" : pool.Name.Trim();
+
+                var itemStack = new StackPanel
+                {
+                    Orientation = Orientation.Vertical,
+                    Margin = new Thickness(0, i == 0 ? 0 : 7, 0, 0)
+                };
+
+                var mainGrid = new Grid();
+                mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var leftRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var iconWrap = new Border
+                {
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = CreateBrandVectorIcon(poolName, GetPoolBrandBrush(poolName))
+                };
+                leftRow.Children.Add(iconWrap);
+                leftRow.Children.Add(new TextBlock
+                {
+                    Text = poolName,
+                    FontFamily = UiFont,
+                    FontSize = 11.8,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = nameBrush,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                var pctTb = new TextBlock
+                {
+                    Text = clamped + "%",
+                    FontFamily = DisplayFont,
+                    FontSize = 12.2,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(accent),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Typography.SetNumeralAlignment(pctTb, FontNumeralAlignment.Tabular);
+                leftRow.Children.Add(pctTb);
+                Grid.SetColumn(leftRow, 0);
+                mainGrid.Children.Add(leftRow);
+
+                // 右侧：满血重置倒计时胶囊标签
+                string resetText = FormatResetCountdown(pool.ResetAtIso, clamped);
+                var resetBadge = new Border
+                {
+                    Background = badgeBg,
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(12, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = resetText,
+                        FontFamily = UiFont,
+                        FontSize = 10.2,
+                        Foreground = clamped < 20 ? new SolidColorBrush(accent) : titleBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                Grid.SetColumn(resetBadge, 1);
+                mainGrid.Children.Add(resetBadge);
+                itemStack.Children.Add(mainGrid);
+
+                // 次级窗口（例如 Antigravity 周额度池与周重置倒计时）
+                if (!string.IsNullOrWhiteSpace(pool.SecondaryNote) || !string.IsNullOrWhiteSpace(pool.SecondaryResetAtIso))
+                {
+                    string secPctStr = !string.IsNullOrWhiteSpace(pool.SecondaryNote)
+                        ? pool.SecondaryNote.TrimStart('/')
+                        : "";
+                    string secReset = !string.IsNullOrWhiteSpace(pool.SecondaryResetAtIso)
+                        ? FormatResetCountdown(pool.SecondaryResetAtIso, 0)
+                        : "";
+                    string secLine = !string.IsNullOrEmpty(secPctStr) && !string.IsNullOrEmpty(secReset)
+                        ? (I18n.T("周池剩余 ", "Weekly ") + secPctStr + " · " + secReset)
+                        : (!string.IsNullOrEmpty(secReset)
+                            ? (I18n.T("周池 · ", "Weekly · ") + secReset)
+                            : (I18n.T("周期 ", "Window ") + secPctStr));
+
+                    itemStack.Children.Add(new TextBlock
+                    {
+                        Text = secLine,
+                        FontFamily = UiFont,
+                        FontSize = 9.8,
+                        Foreground = mutedBrush,
+                        Margin = new Thickness(17, 2.5, 0, 0)
+                    });
+                }
+
+                _hoverCardContent.Children.Add(itemStack);
+            }
+
+            _hoverCardContent.Children.Add(new Border { Height = 1, Background = sepBrush, Margin = new Thickness(0, 8, 0, 5) });
+            _hoverCardContent.Children.Add(new TextBlock
+            {
+                Text = I18n.T("左键拖拽贴边 · 双击切风格 · 右键更多", "Drag to snap · Double-click style · Right-click menu"),
+                FontFamily = UiFont,
+                FontSize = 9.4,
+                Foreground = mutedBrush
+            });
+        }
+
+        private static string FormatResetCountdown(string isoTime, int currentPct)
+        {
+            if (string.IsNullOrWhiteSpace(isoTime))
+            {
+                return currentPct >= 100
+                    ? I18n.T("已满血 100%", "Full 100%")
+                    : I18n.T("实时监控中", "Live");
+            }
+
+            DateTime resetUtc;
+            if (!DateTime.TryParse(isoTime, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out resetUtc))
+            {
+                return currentPct >= 100
+                    ? I18n.T("已满血 100%", "Full 100%")
+                    : I18n.T("实时监控中", "Live");
+            }
+
+            TimeSpan rem = resetUtc - DateTime.UtcNow;
+            if (rem.TotalSeconds <= 30)
+            {
+                return currentPct >= 100
+                    ? I18n.T("已满血 100%", "Full 100%")
+                    : I18n.T("即将满血恢复", "Resetting soon");
+            }
+            if (rem.TotalDays >= 1.0)
+            {
+                int d = (int)rem.TotalDays;
+                int h = rem.Hours;
+                if (I18n.IsChinese)
+                {
+                    return h > 0 ? (d + "天 " + h + "h 后恢复") : (d + "天 后恢复");
+                }
+                return h > 0 ? ("Resets in " + d + "d " + h + "h") : ("Resets in " + d + "d");
+            }
+            if (rem.TotalHours >= 1.0)
+            {
+                int h = (int)rem.TotalHours;
+                int m = rem.Minutes;
+                if (I18n.IsChinese)
+                {
+                    return m > 0 ? (h + "h " + m + "m 后恢复") : (h + "h 后恢复");
+                }
+                return m > 0 ? ("Resets in " + h + "h " + m + "m") : ("Resets in " + h + "h");
+            }
+            int mins = Math.Max(1, (int)Math.Ceiling(rem.TotalMinutes));
+            return I18n.IsChinese ? (mins + "m 后恢复") : ("Resets in " + mins + "m");
+        }
+
+        private static string FormatSyncAgo(DateTime lastPollUtc, string fetchedAtIso)
+        {
+            DateTime refUtc = lastPollUtc;
+            if (refUtc == DateTime.MinValue && !string.IsNullOrWhiteSpace(fetchedAtIso))
+            {
+                DateTime parsed;
+                if (DateTime.TryParse(fetchedAtIso, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out parsed))
+                {
+                    refUtc = parsed;
+                }
+            }
+            if (refUtc == DateTime.MinValue) return I18n.T("同步中", "Syncing");
+            double secs = Math.Max(0, (DateTime.UtcNow - refUtc).TotalSeconds);
+            if (secs < 8) return I18n.T("刚刚同步", "Just now");
+            if (secs < 60) return ((int)secs) + I18n.T("s 前同步", "s ago");
+            if (secs < 3600) return ((int)(secs / 60)) + I18n.T("m 前同步", "m ago");
+            return ((int)(secs / 3600)) + I18n.T("h 前同步", "h ago");
+        }
+
+        // 低额度（< 20%）温和呼吸微光提醒：1.7s 正弦缓动往复，克制柔和不打扰
+        private static void ApplyBreathingGlow(UIElement element, Color glowColor, double blurRadius, double minGlowOp, double maxGlowOp)
+        {
+            if (element == null) return;
+            var glow = new DropShadowEffect
+            {
+                Color = glowColor,
+                BlurRadius = blurRadius,
+                ShadowDepth = 0,
+                Opacity = maxGlowOp
+            };
+            element.Effect = glow;
+
+            var sine = new SineEase { EasingMode = EasingMode.EaseInOut };
+            var glowAnim = new DoubleAnimation(minGlowOp, maxGlowOp, TimeSpan.FromMilliseconds(1650))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = sine
+            };
+            glow.BeginAnimation(DropShadowEffect.OpacityProperty, glowAnim);
+
+            var opAnim = new DoubleAnimation(0.76, 1.0, TimeSpan.FromMilliseconds(1650))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = sine
+            };
+            element.BeginAnimation(UIElement.OpacityProperty, opAnim);
         }
 
         private void SwitchVisualStyleAnimated(string targetStyle)
@@ -2599,7 +3163,7 @@ namespace AntigravityQuotaCapsule
 
             var itemStyle = CreateModernMenuItemStyle();
 
-            var refreshNowItem = new MenuItem { Header = "立即刷新额度", Style = itemStyle };
+            var refreshNowItem = new MenuItem { Header = I18n.T("立即刷新额度", "Refresh Now"), Style = itemStyle };
             refreshNowItem.Click += (s, e) =>
             {
                 ThreadPool.QueueUserWorkItem(_ => _codexLiveClient.ResetProcess());
@@ -2609,7 +3173,7 @@ namespace AntigravityQuotaCapsule
 
             _installAgyMenuItem = new MenuItem
             {
-                Header = "安装 Antigravity CLI (agy)",
+                Header = I18n.T("安装 Antigravity CLI (agy)", "Install Antigravity CLI (agy)"),
                 Style = itemStyle,
                 Visibility = string.IsNullOrEmpty(AntigravityLiveClient.FindAgyExecutable())
                     ? Visibility.Visible
@@ -2619,7 +3183,7 @@ namespace AntigravityQuotaCapsule
 
             _loginAgyMenuItem = new MenuItem
             {
-                Header = "打开 agy 登录账号",
+                Header = I18n.T("打开 agy 登录账号", "Sign in with agy"),
                 Style = itemStyle,
                 Visibility = Visibility.Collapsed
             };
@@ -2627,7 +3191,7 @@ namespace AntigravityQuotaCapsule
 
             _styleGhostMenuItem = new MenuItem
             {
-                Header = "无界融屏 (Ghost)",
+                Header = I18n.T("无界融屏 (Ghost)", "Ghost HUD"),
                 IsCheckable = true,
                 IsChecked = !IsMechanicalStyle(),
                 Style = itemStyle
@@ -2636,7 +3200,7 @@ namespace AntigravityQuotaCapsule
 
             _styleMechMenuItem = new MenuItem
             {
-                Header = "精密刻度 (Mechanical)",
+                Header = I18n.T("精密刻度 (Mechanical)", "Mechanical LED"),
                 IsCheckable = true,
                 IsChecked = IsMechanicalStyle(),
                 Style = itemStyle
@@ -2645,7 +3209,7 @@ namespace AntigravityQuotaCapsule
 
             _microModeMenuItem = new MenuItem
             {
-                Header = "极微圆环（仅图标+圆环）",
+                Header = I18n.T("极微圆环（仅图标+圆环）", "Micro Rings (Icon Only)"),
                 IsCheckable = true,
                 IsChecked = _prefs.ForceMicroMode,
                 Style = itemStyle
@@ -2662,7 +3226,7 @@ namespace AntigravityQuotaCapsule
 
             _styleParentMenuItem = new MenuItem
             {
-                Header = "外观风格",
+                Header = I18n.T("外观风格", "Appearance"),
                 Style = itemStyle
             };
             _styleParentMenuItem.Items.Add(_styleGhostMenuItem);
@@ -2672,7 +3236,7 @@ namespace AntigravityQuotaCapsule
 
             var alwaysShowItem = new MenuItem
             {
-                Header = "始终显示（切软件不隐藏）",
+                Header = I18n.T("始终显示（切软件不隐藏）", "Always Visible"),
                 IsCheckable = true,
                 IsChecked = _prefs.AlwaysShow,
                 Style = itemStyle
@@ -2684,7 +3248,7 @@ namespace AntigravityQuotaCapsule
                 SyncWindowVisibilityAndPosition();
             };
 
-            var resetPosItem = new MenuItem { Header = "重置当前窗口位置", Style = itemStyle };
+            var resetPosItem = new MenuItem { Header = I18n.T("重置当前窗口位置", "Reset Position"), Style = itemStyle };
             resetPosItem.Click += (s, e) =>
             {
                 if (_activeClient == HostClient.Codex)
@@ -2711,12 +3275,12 @@ namespace AntigravityQuotaCapsule
 
             _updateMenuItem = new MenuItem
             {
-                Header = "检查更新（v" + UpdateChecker.CurrentVersion + "）",
+                Header = I18n.T("检查更新（v", "Check for Updates (v") + UpdateChecker.CurrentVersion + I18n.T("）", ")"),
                 Style = itemStyle
             };
             _updateMenuItem.Click += (s, e) => HandleUpdateMenuClick();
 
-            var exitItem = new MenuItem { Header = "退出额度胶囊", Style = itemStyle };
+            var exitItem = new MenuItem { Header = I18n.T("退出额度胶囊", "Quit Quota Capsule"), Style = itemStyle };
             exitItem.Click += (s, e) => Application.Current.Shutdown();
 
             menu.Items.Add(refreshNowItem);
@@ -2731,6 +3295,7 @@ namespace AntigravityQuotaCapsule
 
             menu.Opened += (s, e) =>
             {
+                HideHoverCard(immediate: true);
                 bool hasAgy = !string.IsNullOrEmpty(AntigravityLiveClient.FindAgyExecutable());
                 _installAgyMenuItem.Visibility = hasAgy ? Visibility.Collapsed : Visibility.Visible;
                 QuotaSnapshot agSnap = _antigravitySnapshot;
@@ -2745,12 +3310,12 @@ namespace AntigravityQuotaCapsule
 
                 if (_isUpdating)
                 {
-                    _updateMenuItem.Header = "正在静默更新中…";
+                    _updateMenuItem.Header = I18n.T("正在静默更新中…", "Updating silently…");
                     _updateMenuItem.IsEnabled = false;
                 }
                 else
                 {
-                    _updateMenuItem.Header = "检查更新（v" + UpdateChecker.CurrentVersion + "）";
+                    _updateMenuItem.Header = I18n.T("检查更新（v", "Check for Updates (v") + UpdateChecker.CurrentVersion + I18n.T("）", ")");
                     _updateMenuItem.IsEnabled = true;
                 }
 
@@ -2798,7 +3363,11 @@ namespace AntigravityQuotaCapsule
                     else if (res != null && res.Ok && !res.HasUpdate)
                     {
                         Dispatcher.BeginInvoke(new Action(() =>
-                            MessageBox.Show("当前已是最新版本（v" + UpdateChecker.CurrentVersion + "）。", "Quota Capsule", MessageBoxButton.OK, MessageBoxImage.Information)));
+                            MessageBox.Show(
+                                I18n.T("当前已是最新版本（v", "You're up to date (v") + UpdateChecker.CurrentVersion + I18n.T("）。", ")."),
+                                "Quota Capsule",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Information)));
                     }
                 }
                 catch
@@ -2991,10 +3560,14 @@ namespace AntigravityQuotaCapsule
 
             try
             {
+                string loginPrompt = I18n.T(
+                    "请在下方完成 Antigravity CLI 登录，登录成功后输入 /exit 退出，悬浮胶囊将自动刷新...",
+                    "Please complete Antigravity CLI sign-in below. Type /exit once signed in to auto-refresh Quota Capsule..."
+                );
                 var psi = new ProcessStartInfo
                 {
                     FileName = "powershell.exe",
-                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Write-Host '请在下方完成 Antigravity CLI 登录，登录成功后输入 /exit 退出，悬浮胶囊将自动刷新...' -ForegroundColor Cyan; & '" + agyPath.Replace("'", "''") + "'\"",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Write-Host '" + loginPrompt + "' -ForegroundColor Cyan; & '" + agyPath.Replace("'", "''") + "'\"",
                     UseShellExecute = true
                 };
                 Process loginProc = Process.Start(psi);
@@ -3011,15 +3584,22 @@ namespace AntigravityQuotaCapsule
             }
             catch (Exception ex)
             {
-                MessageBox.Show("启动 agy 登录窗口失败：" + ex.Message, "登录 Antigravity CLI", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(
+                    I18n.T("启动 agy 登录窗口失败：", "Failed to open agy sign-in terminal: ") + ex.Message,
+                    I18n.T("登录 Antigravity CLI", "Sign in to Antigravity CLI"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
             }
         }
 
         private void LaunchOfficialAgyInstaller()
         {
             MessageBoxResult confirm = MessageBox.Show(
-                "即将运行官方安装命令安装 Antigravity CLI (agy)：\n\nirm https://antigravity.google/cli/install.ps1 | iex\n\n安装完成后悬浮胶囊会自动切换为实时同步，无需重启。是否继续？",
-                "安装 Antigravity CLI",
+                I18n.T(
+                    "即将运行官方安装命令安装 Antigravity CLI (agy)：\n\nirm https://antigravity.google/cli/install.ps1 | iex\n\n安装完成后悬浮胶囊会自动切换为实时同步，无需重启。是否继续？",
+                    "This will run the official command to install Antigravity CLI (agy):\n\nirm https://antigravity.google/cli/install.ps1 | iex\n\nQuota Capsule will start syncing automatically once installed. Continue?"
+                ),
+                I18n.T("安装 Antigravity CLI", "Install Antigravity CLI"),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Information
             );
@@ -3027,10 +3607,12 @@ namespace AntigravityQuotaCapsule
 
             try
             {
+                string instStart = I18n.T("正在安装官方 Antigravity CLI (agy)...", "Installing official Antigravity CLI (agy)...");
+                string instDone = I18n.T("安装完成，悬浮胶囊将自动开始实时同步。按任意键关闭此窗口...", "Installation complete! Quota Capsule will start live sync automatically. Press any key to close...");
                 var psi = new ProcessStartInfo
                 {
                     FileName = "powershell.exe",
-                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Write-Host '正在安装官方 Antigravity CLI (agy)...' -ForegroundColor Cyan; irm https://antigravity.google/cli/install.ps1 | iex; Write-Host ''; Write-Host '安装完成，悬浮胶囊将自动开始实时同步。按任意键关闭此窗口...' -ForegroundColor Green; $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown')\"",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Write-Host '" + instStart + "' -ForegroundColor Cyan; irm https://antigravity.google/cli/install.ps1 | iex; Write-Host ''; Write-Host '" + instDone + "' -ForegroundColor Green; $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown')\"",
                     UseShellExecute = true
                 };
                 Process installer = Process.Start(psi);
@@ -3047,7 +3629,11 @@ namespace AntigravityQuotaCapsule
             }
             catch (Exception ex)
             {
-                MessageBox.Show("启动安装窗口失败：" + ex.Message, "安装 Antigravity CLI", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(
+                    I18n.T("启动安装窗口失败：", "Failed to start installer terminal: ") + ex.Message,
+                    I18n.T("安装 Antigravity CLI", "Install Antigravity CLI"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
             }
         }
 
@@ -3101,7 +3687,15 @@ namespace AntigravityQuotaCapsule
 
             if (_isHovered || _isDragging)
             {
-                if (_isDarkTheme)
+                if (_isDragging && _latchedEdge != DockEdge.None)
+                {
+                    Color acc = GetPrimaryStatusAccentColor();
+                    _capsuleBorder.Background = new SolidColorBrush(_isDarkTheme
+                        ? Color.FromArgb(38, 255, 255, 255)
+                        : Color.FromArgb(24, 16, 20, 28));
+                    _capsuleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(145, acc.R, acc.G, acc.B));
+                }
+                else if (_isDarkTheme)
                 {
                     _capsuleBorder.Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
                     _capsuleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255));
@@ -3350,10 +3944,12 @@ namespace AntigravityQuotaCapsule
                 };
 
                 string waitText;
-                if (missingAgy) waitText = "需安装 agy · 右键安装";
-                else if (needLogin) waitText = "需登录 agy · 右键登录";
-                else if (apiKeyMode) waitText = "API Key 模式不支持额度";
-                else waitText = _activeClient == HostClient.Codex ? "Codex 同步中…" : "同步中…";
+                if (missingAgy) waitText = I18n.T("需安装 agy · 右键安装", "Install agy · Right-click");
+                else if (needLogin) waitText = I18n.T("需登录 agy · 右键登录", "Sign in to agy · Right-click");
+                else if (apiKeyMode) waitText = I18n.T("API Key 模式不支持额度", "Quota N/A in API Key mode");
+                else waitText = _activeClient == HostClient.Codex
+                    ? I18n.T("Codex 同步中…", "Syncing Codex…")
+                    : I18n.T("同步中…", "Syncing…");
 
                 var tb = new TextBlock
                 {
@@ -3512,6 +4108,10 @@ namespace AntigravityQuotaCapsule
                         CornerRadius = new CornerRadius(0.8),
                         Background = accentBrush
                     };
+                    if (clamped < 20)
+                    {
+                        ApplyBreathingGlow(fill, accent, 7.0, 0.25, 0.92);
+                    }
                     Grid.SetColumn(fill, 0);
                     barGrid.Children.Add(fill);
                     underlineTrack.Child = barGrid;
@@ -3680,8 +4280,7 @@ namespace AntigravityQuotaCapsule
                 Width = size,
                 Height = size,
                 VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                ToolTip = tooltipText
+                HorizontalAlignment = HorizontalAlignment.Center
             };
 
             var canvas = new Canvas
@@ -3741,7 +4340,11 @@ namespace AntigravityQuotaCapsule
                     StrokeStartLineCap = PenLineCap.Round,
                     StrokeEndLineCap = PenLineCap.Round
                 };
-                if (_isDarkTheme && IsMechanicalStyle())
+                if (clamped < 20)
+                {
+                    ApplyBreathingGlow(arcPath, accentColor, 7.5, 0.28, 0.92);
+                }
+                else if (_isDarkTheme && IsMechanicalStyle())
                 {
                     arcPath.Effect = new DropShadowEffect { Color = accentColor, BlurRadius = 4.5, ShadowDepth = 0, Opacity = 0.5 };
                 }
@@ -3892,6 +4495,11 @@ namespace AntigravityQuotaCapsule
                         segGrid.Children.Add(seg);
                     }
 
+                    if (clamped < 20)
+                    {
+                        ApplyBreathingGlow(segGrid, accent, 7.5, 0.28, 0.92);
+                    }
+
                     block.Children.Add(headerGrid);
                     block.Children.Add(segGrid);
                     _poolsPanel.Children.Add(block);
@@ -3952,6 +4560,10 @@ namespace AntigravityQuotaCapsule
                     }
                     segStrip.Children.Add(seg);
                 }
+                if (clamped < 20)
+                {
+                    ApplyBreathingGlow(segStrip, accent, 7.5, 0.28, 0.92);
+                }
                 itemPanel.Children.Add(segStrip);
 
                 var pctText = new TextBlock
@@ -3988,7 +4600,7 @@ namespace AntigravityQuotaCapsule
         private void SyncWindowVisibilityAndPosition()
         {
             if (_isDragging || _isSnapAnimating) return;
-            bool isMenuOpen = _contextMenu != null && _contextMenu.IsOpen;
+            bool isMenuOpen = (_contextMenu != null && _contextMenu.IsOpen) || (_hoverCardPopup != null && _hoverCardPopup.IsOpen);
 
             IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
             IntPtr myHwnd = new WindowInteropHelper(this).Handle;
@@ -4074,6 +4686,7 @@ namespace AntigravityQuotaCapsule
             {
                 if (fgHwnd != myHwnd && Visibility == Visibility.Visible)
                 {
+                    HideHoverCard(immediate: true);
                     Visibility = Visibility.Hidden;
                 }
             }
@@ -5140,8 +5753,10 @@ namespace AntigravityQuotaCapsule
             return ClassifyProcess(pid);
         }
 
-        private const double SnapFieldRadius = 46.0;
+        private const double SnapFieldRadius = 48.0;
         private const double SnapCommitRadius = 38.0;
+        private const double LatchEnterRadius = 15.0;
+        private const double LatchBreakRadius = 24.0;
 
         private LiquidDockOverlay EnsureLiquidOverlay()
         {
@@ -5203,8 +5818,10 @@ namespace AntigravityQuotaCapsule
         {
             if (!_isDragging) return;
             _isDragging = false;
+            _latchedEdge = DockEdge.None;
             _activeSnapEdge = DockEdge.None;
             _activeSnapStrength = 0.0;
+            ResetGpuTranslateImmediate();
             ApplyTheme();
             if (_liquidOverlay != null) _liquidOverlay.HideGuideOnly();
             SaveCurrentPositionToPrefs();
@@ -5351,9 +5968,87 @@ namespace AntigravityQuotaCapsule
             SavePrefs();
         }
 
+        private void ResetGpuTranslateImmediate()
+        {
+            if (_capsuleTranslate == null) return;
+            _capsuleTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+            _capsuleTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            _capsuleTranslate.X = 0.0;
+            _capsuleTranslate.Y = 0.0;
+        }
+
+        // 在 GPU 合成线程（满刷新率 60~144Hz 子像素插值）上平滑消除坐标跳变，彻底告别 Win32 MoveWindow 锯齿感
+        private void PlayGpuSubpixelGlide(double offsetX, double offsetY, int durationMs, double backAmplitude)
+        {
+            if (_capsuleTranslate == null) return;
+            double clampedX = Math.Max(-6.5, Math.Min(6.5, offsetX));
+            double clampedY = Math.Max(-5.0, Math.Min(7.0, offsetY));
+            var dur = TimeSpan.FromMilliseconds(durationMs);
+            IEasingFunction ease = backAmplitude > 0.01
+                ? (IEasingFunction)new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = backAmplitude }
+                : new CubicEase { EasingMode = EasingMode.EaseOut };
+
+            _capsuleTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+            _capsuleTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+
+            if (Math.Abs(clampedX) > 0.2)
+            {
+                var ax = new DoubleAnimation(clampedX, 0.0, dur) { EasingFunction = ease };
+                ax.Completed += (s, e) => { _capsuleTranslate.BeginAnimation(TranslateTransform.XProperty, null); _capsuleTranslate.X = 0.0; };
+                _capsuleTranslate.BeginAnimation(TranslateTransform.XProperty, ax);
+            }
+            else
+            {
+                _capsuleTranslate.X = 0.0;
+            }
+
+            if (Math.Abs(clampedY) > 0.2)
+            {
+                var ay = new DoubleAnimation(clampedY, 0.0, dur) { EasingFunction = ease };
+                ay.Completed += (s, e) => { _capsuleTranslate.BeginAnimation(TranslateTransform.YProperty, null); _capsuleTranslate.Y = 0.0; };
+                _capsuleTranslate.BeginAnimation(TranslateTransform.YProperty, ay);
+            }
+            else
+            {
+                _capsuleTranslate.Y = 0.0;
+            }
+        }
+
+        // 松手落锁瞬间：GPU 满帧率细腻微弹性贴边回弹（不模糊文字，仅产生精密磁吸落槽质感）
+        private void PlayGpuDockSettle(DockEdge edge)
+        {
+            if (_capsuleTranslate == null) return;
+            _capsuleTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+            _capsuleTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+
+            double pushX = edge == DockEdge.Left ? -3.2 : (edge == DockEdge.Right ? 3.2 : 0.0);
+            double pushY = edge == DockEdge.Top ? -2.8 : (edge == DockEdge.Bottom ? 3.2 : 0.0);
+
+            if (Math.Abs(pushX) > 0.1)
+            {
+                var kx = new DoubleAnimationUsingKeyFrames();
+                kx.KeyFrames.Add(new EasingDoubleKeyFrame(pushX, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(65)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+                kx.KeyFrames.Add(new EasingDoubleKeyFrame(-pushX * 0.32, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(175)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+                kx.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(290)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+                kx.Completed += (s, e) => { _capsuleTranslate.BeginAnimation(TranslateTransform.XProperty, null); _capsuleTranslate.X = 0.0; };
+                _capsuleTranslate.BeginAnimation(TranslateTransform.XProperty, kx);
+            }
+
+            if (Math.Abs(pushY) > 0.1)
+            {
+                var ky = new DoubleAnimationUsingKeyFrames();
+                ky.KeyFrames.Add(new EasingDoubleKeyFrame(pushY, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(65)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+                ky.KeyFrames.Add(new EasingDoubleKeyFrame(-pushY * 0.32, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(175)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+                ky.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(290)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+                ky.Completed += (s, e) => { _capsuleTranslate.BeginAnimation(TranslateTransform.YProperty, null); _capsuleTranslate.Y = 0.0; };
+                _capsuleTranslate.BeginAnimation(TranslateTransform.YProperty, ky);
+            }
+        }
+
         private void OnCapsuleMouseDown(object sender, MouseButtonEventArgs e)
         {
             if (e.ChangedButton != MouseButton.Left) return;
+            HideHoverCard(immediate: true);
             if (e.ClickCount == 2)
             {
                 e.Handled = true;
@@ -5361,6 +6056,7 @@ namespace AntigravityQuotaCapsule
                 return;
             }
             StopSnapAnimation();
+            ResetGpuTranslateImmediate();
             if (_liquidOverlay != null) _liquidOverlay.HideAll();
 
             _isDragging = true;
@@ -5369,6 +6065,7 @@ namespace AntigravityQuotaCapsule
             _needsSolidBackdrop = false;
             _consecutiveDodges = 0;
             _activeSnapEdge = DockEdge.None;
+            _latchedEdge = DockEdge.None;
             _activeSnapStrength = 0.0;
             ApplyTheme();
             _dragStartScreen = PointToScreen(e.GetPosition(this));
@@ -5401,40 +6098,100 @@ namespace AntigravityQuotaCapsule
             double dLeft = Math.Abs(rawLeft - dockLeft);
             double dRight = Math.Abs(rawLeft - dockRight);
 
-            bool withinX = rawLeft + w >= host.Left - 20 && rawLeft <= host.Right + 20;
-            bool withinY = rawTop + h >= host.Top - 20 && rawTop <= host.Bottom + 20;
+            bool withinX = rawLeft + w >= host.Left - 24 && rawLeft <= host.Right + 24;
+            bool withinY = rawTop + h >= host.Top - 24 && rawTop <= host.Bottom + 24;
+
+            DockEdge prevLatched = _latchedEdge;
+
+            // 1. 磁吸滑轨滞回判定：拖入 24px 主动“咔嗒”吸上滑轨，往外拉超过 44px 才干脆脱轨（绝不临界抽搐）
+            if (_latchedEdge != DockEdge.None)
+            {
+                bool breakOut = false;
+                if (_latchedEdge == DockEdge.Top && (!withinX || dTop > LatchBreakRadius)) breakOut = true;
+                else if (_latchedEdge == DockEdge.Bottom && (!withinX || dBottom > LatchBreakRadius)) breakOut = true;
+                else if (_latchedEdge == DockEdge.Left && (!withinY || dLeft > LatchBreakRadius)) breakOut = true;
+                else if (_latchedEdge == DockEdge.Right && (!withinY || dRight > LatchBreakRadius)) breakOut = true;
+
+                if (breakOut)
+                {
+                    _latchedEdge = DockEdge.None;
+                }
+            }
+
+            if (_latchedEdge == DockEdge.None)
+            {
+                double bestLatchDist = LatchEnterRadius;
+                DockEdge candLatch = DockEdge.None;
+                if (withinX && dTop <= bestLatchDist) { bestLatchDist = dTop; candLatch = DockEdge.Top; }
+                if (withinX && dBottom <= bestLatchDist) { bestLatchDist = dBottom; candLatch = DockEdge.Bottom; }
+                if (withinY && dLeft <= bestLatchDist) { bestLatchDist = dLeft; candLatch = DockEdge.Left; }
+                if (withinY && dRight <= bestLatchDist) { bestLatchDist = dRight; candLatch = DockEdge.Right; }
+                _latchedEdge = candLatch;
+            }
 
             double finalLeft = rawLeft;
             double finalTop = rawTop;
-
             DockEdge nearestEdge = DockEdge.None;
             double nearestDist = double.MaxValue;
 
-            // 极克制的丝滑磁阻势阱（不粘手、不抖动、不扭曲文字）
-            if (withinX && dTop < SnapFieldRadius)
+            if (_latchedEdge != DockEdge.None)
             {
-                double t = 1.0 - dTop / SnapFieldRadius;
-                finalTop = rawTop + (dockTop - rawTop) * (0.22 * t * t);
-                if (dTop < nearestDist) { nearestDist = dTop; nearestEdge = DockEdge.Top; }
+                // 已在磁吸滑轨上：法线方向锁定贴边，切线方向丝滑顺轨滑行（靠近角落时同时带柔和角点吸附）
+                nearestEdge = _latchedEdge;
+                nearestDist = 0.0;
+                if (_latchedEdge == DockEdge.Top)
+                {
+                    finalTop = dockTop;
+                    if (dLeft <= LatchEnterRadius) finalLeft = dockLeft;
+                    else if (dRight <= LatchEnterRadius) finalLeft = dockRight;
+                }
+                else if (_latchedEdge == DockEdge.Bottom)
+                {
+                    finalTop = dockBottom;
+                    if (dLeft <= LatchEnterRadius) finalLeft = dockLeft;
+                    else if (dRight <= LatchEnterRadius) finalLeft = dockRight;
+                }
+                else if (_latchedEdge == DockEdge.Left)
+                {
+                    finalLeft = dockLeft;
+                    if (dTop <= LatchEnterRadius) finalTop = dockTop;
+                    else if (dBottom <= LatchEnterRadius) finalTop = dockBottom;
+                }
+                else if (_latchedEdge == DockEdge.Right)
+                {
+                    finalLeft = dockRight;
+                    if (dTop <= LatchEnterRadius) finalTop = dockTop;
+                    else if (dBottom <= LatchEnterRadius) finalTop = dockBottom;
+                }
             }
-            else if (withinX && dBottom < SnapFieldRadius)
+            else
             {
-                double t = 1.0 - dBottom / SnapFieldRadius;
-                finalTop = rawTop + (dockBottom - rawTop) * (0.22 * t * t);
-                if (dBottom < nearestDist) { nearestDist = dBottom; nearestEdge = DockEdge.Bottom; }
-            }
+                // 尚未上轨但进入 48px 感应场：极轻柔的引力提示（不粘手）
+                if (withinX && dTop < SnapFieldRadius)
+                {
+                    double t = 1.0 - dTop / SnapFieldRadius;
+                    finalTop = rawTop + (dockTop - rawTop) * (0.15 * t * t);
+                    if (dTop < nearestDist) { nearestDist = dTop; nearestEdge = DockEdge.Top; }
+                }
+                else if (withinX && dBottom < SnapFieldRadius)
+                {
+                    double t = 1.0 - dBottom / SnapFieldRadius;
+                    finalTop = rawTop + (dockBottom - rawTop) * (0.15 * t * t);
+                    if (dBottom < nearestDist) { nearestDist = dBottom; nearestEdge = DockEdge.Bottom; }
+                }
 
-            if (withinY && dLeft < SnapFieldRadius)
-            {
-                double t = 1.0 - dLeft / SnapFieldRadius;
-                finalLeft = rawLeft + (dockLeft - rawLeft) * (0.22 * t * t);
-                if (dLeft < nearestDist) { nearestDist = dLeft; nearestEdge = DockEdge.Left; }
-            }
-            else if (withinY && dRight < SnapFieldRadius)
-            {
-                double t = 1.0 - dRight / SnapFieldRadius;
-                finalLeft = rawLeft + (dockRight - rawLeft) * (0.22 * t * t);
-                if (dRight < nearestDist) { nearestDist = dRight; nearestEdge = DockEdge.Right; }
+                if (withinY && dLeft < SnapFieldRadius)
+                {
+                    double t = 1.0 - dLeft / SnapFieldRadius;
+                    finalLeft = rawLeft + (dockLeft - rawLeft) * (0.15 * t * t);
+                    if (dLeft < nearestDist) { nearestDist = dLeft; nearestEdge = DockEdge.Left; }
+                }
+                else if (withinY && dRight < SnapFieldRadius)
+                {
+                    double t = 1.0 - dRight / SnapFieldRadius;
+                    finalLeft = rawLeft + (dockRight - rawLeft) * (0.15 * t * t);
+                    if (dRight < nearestDist) { nearestDist = dRight; nearestEdge = DockEdge.Right; }
+                }
             }
 
             // 限位在可见工作区内，防止拖到屏幕底边/任务栏下导致丢失
@@ -5444,12 +6201,23 @@ namespace AntigravityQuotaCapsule
             if (finalTop < wa.Top) finalTop = wa.Top;
             if (finalTop > wa.Bottom - h) finalTop = Math.Max(wa.Top, wa.Bottom - h);
 
+            double prevLeft = Left;
+            double prevTop = Top;
             Left = finalLeft;
             Top = finalTop;
 
+            // 状态跳变（刚吸上滑轨 或 刚脱离滑轨）时：用 GPU 子像素动画丝滑过渡并仅在此刻刷新 1 次边框高亮
+            if (_latchedEdge != prevLatched)
+            {
+                ApplyTheme();
+                PlayGpuSubpixelGlide(prevLeft - finalLeft, prevTop - finalTop, _latchedEdge != DockEdge.None ? 190 : 150, _latchedEdge != DockEdge.None ? 0.35 : 0.0);
+            }
+
             if (nearestEdge != DockEdge.None)
             {
-                double strength = Math.Max(0.0, Math.Min(1.0, 1.0 - nearestDist / SnapFieldRadius));
+                double strength = _latchedEdge != DockEdge.None
+                    ? 1.0
+                    : Math.Max(0.0, Math.Min(1.0, 1.0 - nearestDist / SnapFieldRadius));
                 _activeSnapEdge = nearestEdge;
                 _activeSnapStrength = strength;
 
@@ -5459,6 +6227,7 @@ namespace AntigravityQuotaCapsule
                     GetCapsuleVisualRect(finalLeft, finalTop),
                     nearestEdge,
                     strength,
+                    _latchedEdge != DockEdge.None,
                     GetPrimaryStatusAccentColor(),
                     _isDarkTheme
                 );
@@ -5475,6 +6244,8 @@ namespace AntigravityQuotaCapsule
         {
             if (!_isDragging) return;
             _isDragging = false;
+            DockEdge wasLatched = _latchedEdge;
+            _latchedEdge = DockEdge.None;
             _lastManualDragUtc = DateTime.UtcNow;
             _lastHeaderScanUtc = DateTime.MinValue;
             _lastAutoDodgeUtc = DateTime.MinValue;
@@ -5492,8 +6263,8 @@ namespace AntigravityQuotaCapsule
             double curLeft = Left;
             double curTop = Top;
 
-            bool withinX = curLeft + w >= host.Left - 20 && curLeft <= host.Right + 20;
-            bool withinY = curTop + h >= host.Top - 20 && curTop <= host.Bottom + 20;
+            bool withinX = curLeft + w >= host.Left - 24 && curLeft <= host.Right + 24;
+            bool withinY = curTop + h >= host.Top - 24 && curTop <= host.Bottom + 24;
 
             double targetLeft = curLeft;
             double targetTop = curTop;
@@ -5541,6 +6312,11 @@ namespace AntigravityQuotaCapsule
                 }
             }
 
+            if (wasLatched != DockEdge.None && primarySnap == DockEdge.None)
+            {
+                primarySnap = wasLatched;
+            }
+
             _activeSnapEdge = DockEdge.None;
             _activeSnapStrength = 0.0;
             ApplyTheme();
@@ -5556,8 +6332,10 @@ namespace AntigravityQuotaCapsule
                 wantVertical = false;
             }
 
+            bool layoutSwitched = false;
             if (wantVertical != _isVerticalLayout)
             {
+                layoutSwitched = true;
                 double centerX = curLeft + w * 0.5;
                 double centerY = curTop + h * 0.5;
                 SetVerticalLayout(wantVertical, animate: true);
@@ -5575,13 +6353,42 @@ namespace AntigravityQuotaCapsule
 
                 targetLeft = Math.Max(wa2.Left, Math.Min(wa2.Right - newW, targetLeft));
                 targetTop = Math.Max(wa2.Top, Math.Min(wa2.Bottom - newH, targetTop));
+                // 形态变形瞬间先把起跑点按新锚点对齐，避免右侧变窄后先往左闪空一大截再往右弹！
+                if (snapRight && Math.Abs(curLeft - targetLeft) > 24.0)
+                {
+                    curLeft = Math.Max(targetLeft - 18.0, curLeft);
+                }
+                if (snapLeft && Math.Abs(curLeft - targetLeft) > 24.0)
+                {
+                    curLeft = Math.Min(targetLeft + 18.0, curLeft);
+                }
             }
 
             SetSavedLayoutState(_activeClient, primarySnap, _isVerticalLayout);
 
             if (primarySnap != DockEdge.None)
             {
-                StartSpringDockAnimation(curLeft, curTop, targetLeft, targetTop, host, primarySnap);
+                double remDist = Math.Sqrt((targetLeft - curLeft) * (targetLeft - curLeft) + (targetTop - curTop) * (targetTop - curTop));
+                if (remDist <= 8.0 && !layoutSwitched)
+                {
+                    // 已在磁吸滑轨上松手：零 MoveWindow 锯齿，直接跑 GPU 满帧率微弹性落锁 + 边缘流光舒展融化！
+                    Left = targetLeft;
+                    Top = targetTop;
+                    SaveCurrentPositionToPrefs();
+                    PlayGpuDockSettle(primarySnap);
+                    var ov = EnsureLiquidOverlay();
+                    ov.TriggerMergeShimmer(
+                        host,
+                        GetCapsuleVisualRect(targetLeft, targetTop),
+                        primarySnap,
+                        GetPrimaryStatusAccentColor(),
+                        _isDarkTheme
+                    );
+                }
+                else
+                {
+                    StartSpringDockAnimation(curLeft, curTop, targetLeft, targetTop, host, primarySnap);
+                }
             }
             else
             {
@@ -5590,53 +6397,31 @@ namespace AntigravityQuotaCapsule
             }
         }
 
-        // 真实阻尼弹簧物理方程（Hooke's Law）吸附：丝滑滑入 -> 极克制 Q 弹微过冲回位 -> 2px 极细高光水线融合
+        // 远距离松手吸入（56px ~ 8px）：平滑阻尼推进 + 触边交棒给 GPU 子像素弹性落锁与高光水线融合
         private void StartSpringDockAnimation(double fromLeft, double fromTop, double toLeft, double toTop, Rect host, DockEdge primaryEdge)
         {
             StopSnapAnimation();
             _isSnapAnimating = true;
 
             Color accent = GetPrimaryStatusAccentColor();
-            double posX = fromLeft;
-            double posY = fromTop;
-            double velX = 0.0;
-            double velY = 0.0;
-            bool shimmerFired = false;
-
-            // 弹簧刚度与阻尼：轻微过冲约 4%~6%，手感类似 Apple Dynamic Island
-            const double stiffness = 420.0;
-            const double damping = 26.0;
-
             var sw = Stopwatch.StartNew();
-            double lastSec = 0.0;
+            const double durationMs = 185.0;
 
             _snapAnimTimer = new DispatcherTimer(DispatcherPriority.Render)
             {
-                Interval = TimeSpan.FromMilliseconds(10)
+                Interval = TimeSpan.FromMilliseconds(8)
             };
             _snapAnimTimer.Tick += (s, e) =>
             {
-                double nowSec = sw.Elapsed.TotalSeconds;
-                double dt = Math.Min(0.032, Math.Max(0.004, nowSec - lastSec));
-                lastSec = nowSec;
-
-                double ax = (toLeft - posX) * stiffness - velX * damping;
-                double ay = (toTop - posY) * stiffness - velY * damping;
-                velX += ax * dt;
-                velY += ay * dt;
-                posX += velX * dt;
-                posY += velY * dt;
-
-                Left = posX;
-                Top = posY;
-
-                double dist = Math.Sqrt((toLeft - posX) * (toLeft - posX) + (toTop - posY) * (toTop - posY));
-                double speed = Math.Sqrt(velX * velX + velY * velY);
-
-                // 首次靠近贴边瞬间绽放 2px 极细融合流光水线
-                if (!shimmerFired && dist < 4.0)
+                double t = sw.Elapsed.TotalMilliseconds / durationMs;
+                if (t >= 1.0)
                 {
-                    shimmerFired = true;
+                    StopSnapAnimation();
+                    Left = toLeft;
+                    Top = toTop;
+                    SaveCurrentPositionToPrefs();
+
+                    PlayGpuDockSettle(primaryEdge);
                     var ov = EnsureLiquidOverlay();
                     ov.TriggerMergeShimmer(
                         host,
@@ -5645,26 +6430,13 @@ namespace AntigravityQuotaCapsule
                         accent,
                         _isDarkTheme
                     );
+                    return;
                 }
 
-                if ((dist < 0.35 && speed < 4.0) || nowSec > 0.75)
-                {
-                    StopSnapAnimation();
-                    Left = toLeft;
-                    Top = toTop;
-                    SaveCurrentPositionToPrefs();
-                    if (!shimmerFired)
-                    {
-                        var ov = EnsureLiquidOverlay();
-                        ov.TriggerMergeShimmer(
-                            host,
-                            GetCapsuleVisualRect(toLeft, toTop),
-                            primaryEdge,
-                            accent,
-                            _isDarkTheme
-                        );
-                    }
-                }
+                // 指数滑入曲线，触边瞬间无缝衔接 PlayGpuDockSettle 的 GPU 微过冲回弹
+                double ease = 1.0 - Math.Pow(1.0 - t, 2.8);
+                Left = fromLeft + (toLeft - fromLeft) * ease;
+                Top = fromTop + (toTop - fromTop) * ease;
             };
             _snapAnimTimer.Start();
         }
@@ -5855,6 +6627,14 @@ namespace AntigravityQuotaCapsule
                     {
                         McpLauncherHost.Run();
                         return;
+                    }
+                    if (string.Equals(a, "--lang=en", StringComparison.OrdinalIgnoreCase))
+                    {
+                        I18n.SetLanguageOverride(false);
+                    }
+                    else if (string.Equals(a, "--lang=zh", StringComparison.OrdinalIgnoreCase))
+                    {
+                        I18n.SetLanguageOverride(true);
                     }
                 }
             }
