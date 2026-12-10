@@ -220,7 +220,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.2.0";
+        public const string CurrentVersion = "2.3.0";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -676,7 +676,7 @@ namespace AntigravityQuotaCapsule
                         int weeklyPct = ClampPercent(weekly.RemainingFraction);
                         if (weeklyPct < 100)
                         {
-                            secondaryNote = "/ " + weeklyPct + "%";
+                            secondaryNote = "/" + weeklyPct + "%";
                         }
                     }
 
@@ -1087,7 +1087,6 @@ namespace AntigravityQuotaCapsule
         private CapsulePrefs _prefs;
 
         private Border _capsuleBorder;
-        private DropShadowEffect _capsuleShadow;
         private StackPanel _poolsPanel;
         private MenuItem _installAgyMenuItem;
         private MenuItem _loginAgyMenuItem;
@@ -1310,40 +1309,26 @@ namespace AntigravityQuotaCapsule
 
         private void BuildVisualTree()
         {
-            // 适度留白承载柔和贴地阴影，避免裁切
-            var outerGrid = new Grid { Margin = new Thickness(7, 5, 7, 9) };
-
-            _capsuleShadow = new DropShadowEffect
-            {
-                Color = Colors.Black,
-                BlurRadius = 10,
-                ShadowDepth = 1.5,
-                Opacity = 0.18,
-                Direction = 270
-            };
+            // 方案 C（无界融屏 Ghost HUD）：零投影、平时完全透明融进顶栏，鼠标移上才浮现微磨砂背板
+            var outerGrid = new Grid { Margin = new Thickness(4, 3, 4, 4) };
 
             _capsuleBorder = new Border
             {
-                Height = 26,
-                CornerRadius = new CornerRadius(13),
+                CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(10, 0, 11, 0),
+                Padding = new Thickness(10, 4, 10, 4),
                 SnapsToDevicePixels = true,
-                Cursor = Cursors.Hand,
-                Opacity = 0.93,
-                Effect = _capsuleShadow
+                Cursor = Cursors.Hand
             };
 
             _capsuleBorder.MouseEnter += (s, e) =>
             {
                 _isHovered = true;
-                _capsuleBorder.Opacity = 1.0;
                 ApplyTheme();
             };
             _capsuleBorder.MouseLeave += (s, e) =>
             {
                 _isHovered = false;
-                _capsuleBorder.Opacity = 0.93;
                 ApplyTheme();
             };
 
@@ -1726,41 +1711,24 @@ namespace AntigravityQuotaCapsule
         private void ApplyTheme()
         {
             if (_capsuleBorder == null) return;
-            if (_isDarkTheme)
+            if (_isHovered || _isDragging)
             {
-                // 极细微玻璃质感纵向渐变，融入 Antigravity / Codex 深色顶栏
-                _capsuleBorder.Background = new LinearGradientBrush(
-                    Color.FromArgb(228, 33, 34, 38),
-                    Color.FromArgb(236, 24, 25, 28),
-                    90
-                );
-                // 上亮下柔的 1px 微光边缘
-                _capsuleBorder.BorderBrush = new LinearGradientBrush(
-                    Color.FromArgb(_isHovered ? (byte)64 : (byte)40, 255, 255, 255),
-                    Color.FromArgb(_isHovered ? (byte)32 : (byte)16, 255, 255, 255),
-                    90
-                );
-                if (_capsuleShadow != null)
+                if (_isDarkTheme)
                 {
-                    _capsuleShadow.Opacity = _isHovered ? 0.24 : 0.16;
+                    _capsuleBorder.Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
+                    _capsuleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255));
+                }
+                else
+                {
+                    _capsuleBorder.Background = new SolidColorBrush(Color.FromArgb(16, 0, 0, 0));
+                    _capsuleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(26, 0, 0, 0));
                 }
             }
             else
             {
-                _capsuleBorder.Background = new LinearGradientBrush(
-                    Color.FromArgb(242, 255, 255, 255),
-                    Color.FromArgb(244, 246, 247, 250),
-                    90
-                );
-                _capsuleBorder.BorderBrush = new LinearGradientBrush(
-                    Color.FromArgb(_isHovered ? (byte)42 : (byte)26, 0, 0, 0),
-                    Color.FromArgb(_isHovered ? (byte)26 : (byte)16, 0, 0, 0),
-                    90
-                );
-                if (_capsuleShadow != null)
-                {
-                    _capsuleShadow.Opacity = _isHovered ? 0.11 : 0.07;
-                }
+                // alpha=1 肉眼完全透明无底板，同时保持 WPF 鼠标命中可拖拽与右键
+                _capsuleBorder.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+                _capsuleBorder.BorderBrush = Brushes.Transparent;
             }
         }
 
@@ -1768,18 +1736,27 @@ namespace AntigravityQuotaCapsule
         {
             if (string.Equals(status, "critical", StringComparison.OrdinalIgnoreCase))
             {
-                return _isDarkTheme ? Color.FromRgb(229, 107, 111) : Color.FromRgb(201, 59, 66);
+                return _isDarkTheme ? Color.FromRgb(240, 106, 111) : Color.FromRgb(214, 57, 66);
             }
             if (string.Equals(status, "warning", StringComparison.OrdinalIgnoreCase))
             {
-                return _isDarkTheme ? Color.FromRgb(229, 169, 59) : Color.FromRgb(198, 132, 20);
+                return _isDarkTheme ? Color.FromRgb(234, 176, 67) : Color.FromRgb(201, 133, 18);
             }
             if (string.Equals(status, "stale", StringComparison.OrdinalIgnoreCase))
             {
                 return _isDarkTheme ? Color.FromRgb(120, 123, 132) : Color.FromRgb(150, 154, 164);
             }
-            // 低饱和温润薄荷玉色（替代刺眼荧光绿）
-            return _isDarkTheme ? Color.FromRgb(82, 199, 154) : Color.FromRgb(30, 158, 110);
+            return _isDarkTheme ? Color.FromRgb(79, 209, 157) : Color.FromRgb(27, 158, 106);
+        }
+
+        private static string GetPoolGlyph(string poolName)
+        {
+            if (string.IsNullOrWhiteSpace(poolName)) return "●";
+            if (poolName.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0) return "✦";
+            if (poolName.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0) return "◎";
+            if (poolName.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0) return "◈";
+            if (poolName.IndexOf("Spark", StringComparison.OrdinalIgnoreCase) >= 0) return "✦";
+            return "●";
         }
 
         // 绘制 12x12px 精致抗锯齿微型环形进度圈
@@ -1916,20 +1893,20 @@ namespace AntigravityQuotaCapsule
             _poolsPanel.Children.Clear();
 
             var labelBrush = new SolidColorBrush(_isDarkTheme
-                ? Color.FromRgb(154, 158, 168)
-                : Color.FromRgb(94, 98, 108));
+                ? Color.FromRgb(139, 143, 156)
+                : Color.FromRgb(102, 106, 118));
             var mutedBrush = new SolidColorBrush(_isDarkTheme
-                ? Color.FromRgb(106, 110, 120)
-                : Color.FromRgb(142, 146, 156));
+                ? Color.FromRgb(95, 99, 112)
+                : Color.FromRgb(150, 154, 166));
             var valueDefaultBrush = new SolidColorBrush(_isDarkTheme
-                ? Color.FromRgb(238, 240, 244)
-                : Color.FromRgb(24, 26, 30));
-            Color ringTrackColor = _isDarkTheme
-                ? Color.FromArgb(34, 255, 255, 255)
-                : Color.FromArgb(24, 0, 0, 0);
-            var dividerBrush = new SolidColorBrush(_isDarkTheme
-                ? Color.FromArgb(28, 255, 255, 255)
-                : Color.FromArgb(22, 0, 0, 0));
+                ? Color.FromRgb(242, 244, 248)
+                : Color.FromRgb(24, 26, 31));
+            var underlineTrackBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(26, 255, 255, 255)
+                : Color.FromArgb(24, 0, 0, 0));
+            var dotSepBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(115, 95, 99, 112)
+                : Color.FromArgb(115, 150, 154, 166));
 
             if (snapshot == null || !snapshot.Ok || snapshot.Pools == null || snapshot.Pools.Count == 0)
             {
@@ -1978,76 +1955,121 @@ namespace AntigravityQuotaCapsule
 
                 if (i > 0)
                 {
-                    _poolsPanel.Children.Add(new Border
+                    _poolsPanel.Children.Add(new TextBlock
                     {
-                        Width = 1,
-                        Height = 10,
-                        Background = dividerBrush,
-                        Margin = new Thickness(9, 0, 9, 0),
+                        Text = "·",
+                        FontFamily = UiFont,
+                        FontSize = 11,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = dotSepBrush,
+                        Margin = new Thickness(9, 0, 9, 2),
                         VerticalAlignment = VerticalAlignment.Center
                     });
                 }
 
-                var itemPanel = new StackPanel
+                int clamped = Math.Max(0, Math.Min(100, pool.RemainingPercent));
+                Color accent = GetAccentColor(pool.Status);
+                var accentBrush = new SolidColorBrush(accent);
+
+                var col = new StackPanel
+                {
+                    Orientation = Orientation.Vertical,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+
+                // 上排：极简符号 + 模型名 + 等宽百分比 + 次级注记
+                var row = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
                     VerticalAlignment = VerticalAlignment.Center
                 };
 
-                int clamped = Math.Max(0, Math.Min(100, pool.RemainingPercent));
-                Color accent = GetAccentColor(pool.Status);
+                string poolName = string.IsNullOrWhiteSpace(pool.Name) ? "Model" : pool.Name.Trim();
 
-                // 1. 精致微型环形进度圈
-                itemPanel.Children.Add(CreateMiniRingGauge(clamped, accent, ringTrackColor));
-
-                // 2. 克制模型池简称
-                var nameText = new TextBlock
+                row.Children.Add(new TextBlock
                 {
-                    Text = string.IsNullOrWhiteSpace(pool.Name) ? "Model" : pool.Name.Trim(),
+                    Text = GetPoolGlyph(poolName),
                     FontFamily = UiFont,
-                    FontSize = 11.2,
-                    FontWeight = FontWeights.Normal,
+                    FontSize = 10,
+                    Foreground = accentBrush,
+                    Margin = new Thickness(0, 0, 4.5, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+
+                row.Children.Add(new TextBlock
+                {
+                    Text = poolName,
+                    FontFamily = UiFont,
+                    FontSize = 11.4,
+                    FontWeight = FontWeights.Medium,
                     Foreground = labelBrush,
                     Margin = new Thickness(0, 0, 5, 0),
                     VerticalAlignment = VerticalAlignment.Center
-                };
-                itemPanel.Children.Add(nameText);
+                });
 
-                // 3. 清晰等宽主百分比数字
                 Brush percentBrush = string.Equals(pool.Status, "healthy", StringComparison.OrdinalIgnoreCase)
                     ? valueDefaultBrush
-                    : new SolidColorBrush(accent);
+                    : accentBrush;
 
                 var percentText = new TextBlock
                 {
+                    Text = clamped + "%",
                     FontFamily = DisplayFont,
-                    FontSize = 11.8,
+                    FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = percentBrush,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 Typography.SetNumeralAlignment(percentText, FontNumeralAlignment.Tabular);
-                percentText.Inlines.Add(new Run(clamped.ToString()));
-                percentText.Inlines.Add(new Run("%") { FontSize = 10.2, FontWeight = FontWeights.Medium, Foreground = mutedBrush });
-                itemPanel.Children.Add(percentText);
+                row.Children.Add(percentText);
 
-                // 4. 极轻量次级注记（如 Antigravity 周剩余 "/ 84%" 或 Codex 窗口 "7d"）
                 if (!string.IsNullOrWhiteSpace(pool.SecondaryNote))
                 {
                     var noteText = new TextBlock
                     {
                         Text = pool.SecondaryNote,
                         FontFamily = UiFont,
-                        FontSize = 10.2,
+                        FontSize = 10,
                         Foreground = mutedBrush,
-                        Margin = new Thickness(4, 0.5, 0, 0),
+                        Margin = new Thickness(3.5, 1, 0, 0),
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     Typography.SetNumeralAlignment(noteText, FontNumeralAlignment.Tabular);
-                    itemPanel.Children.Add(noteText);
+                    row.Children.Add(noteText);
                 }
 
-                _poolsPanel.Children.Add(itemPanel);
+                // 下排：1.5px 极细全宽下划线进度轨（使用 Grid 比例列精准按百分比伸展）
+                var underlineTrack = new Border
+                {
+                    Height = 1.6,
+                    CornerRadius = new CornerRadius(0.8),
+                    Background = underlineTrackBrush,
+                    Margin = new Thickness(0, 3, 0, 0),
+                    SnapsToDevicePixels = true
+                };
+
+                if (clamped > 0)
+                {
+                    var barGrid = new Grid();
+                    barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(clamped, GridUnitType.Star) });
+                    if (clamped < 100)
+                    {
+                        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100 - clamped, GridUnitType.Star) });
+                    }
+                    var fill = new Border
+                    {
+                        Height = 1.6,
+                        CornerRadius = new CornerRadius(0.8),
+                        Background = accentBrush
+                    };
+                    Grid.SetColumn(fill, 0);
+                    barGrid.Children.Add(fill);
+                    underlineTrack.Child = barGrid;
+                }
+
+                col.Children.Add(row);
+                col.Children.Add(underlineTrack);
+                _poolsPanel.Children.Add(col);
             }
 
             // 发现新版本时，在最右侧以极克制的微标提示（不破坏极简美感，点击或右键即可一键更新）
@@ -2284,6 +2306,7 @@ namespace AntigravityQuotaCapsule
         {
             if (e.ChangedButton != MouseButton.Left) return;
             _isDragging = true;
+            ApplyTheme();
             _dragStartScreen = PointToScreen(e.GetPosition(this));
             _dragStartLeft = Left;
             _dragStartTop = Top;
@@ -2305,6 +2328,7 @@ namespace AntigravityQuotaCapsule
         {
             if (!_isDragging) return;
             _isDragging = false;
+            ApplyTheme();
             ReleaseMouseCapture();
 
             if (_hasLastTargetRect)

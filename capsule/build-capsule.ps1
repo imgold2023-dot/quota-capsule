@@ -11,8 +11,9 @@ $outDir = Join-Path $PSScriptRoot "..\dist"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $outExe = Join-Path $outDir "QuotaCapsule.exe"
 
-# 如果旧进程正在运行，先优雅关闭以便覆盖编译
+# 如果旧进程正在运行，先优雅关闭并等待句柄释放以便覆盖编译
 Get-Process -Name "QuotaCapsule" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
 
 & $csc `
   /nologo `

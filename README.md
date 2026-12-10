@@ -1,6 +1,6 @@
-# Quota Capsule — Antigravity & Codex 极简原生实时额度悬浮胶囊
+# Quota Capsule — Antigravity & Codex 无界融屏实时额度 HUD
 
-纯原生单文件 Windows 悬浮胶囊（仅约 45 KB，**无需 Node.js、无侧边栏冗余面板、不写 Windows 注册表开机自启**）。打开 **Antigravity 2.0** 或 **Codex** 桌面客户端即可在窗口顶部直接看到实时剩余额度。
+纯原生单文件 Windows 极简额度指示器（仅约 55 KB，**无需 Node.js、无侧边栏冗余面板、不写 Windows 注册表开机自启**）。采用「无界融屏 · Ghost HUD」设计，平时完全透明无边框直接融进 **Antigravity 2.0** 或 **Codex** 顶栏，一眼看到实时剩余额度。
 
 ## 核心特性
 
