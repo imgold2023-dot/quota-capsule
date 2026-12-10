@@ -220,7 +220,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.3.0";
+        public const string CurrentVersion = "2.3.1";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -470,6 +470,61 @@ namespace AntigravityQuotaCapsule
 
         [DllImport("user32.dll")]
         public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        public static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);
+
+        // 采样目标窗口顶栏背景真实亮度（避开胶囊自身区域），准确判断宿主是深色还是浅色界面
+        public static bool? SampleWindowHeaderIsDark(RECT windowRectPx)
+        {
+            IntPtr hdc = GetDC(IntPtr.Zero);
+            if (hdc == IntPtr.Zero) return null;
+            try
+            {
+                int width = windowRectPx.Right - windowRectPx.Left;
+                if (width < 200) return null;
+
+                // 在目标窗口顶栏靠近左中右的 3 个参考点取样，取亮度中位数避免采到单个图标
+                int y = windowRectPx.Top + 12;
+                int[] xs = new int[]
+                {
+                    windowRectPx.Left + 80,
+                    windowRectPx.Left + Math.Min(220, width / 3),
+                    windowRectPx.Right - 140
+                };
+
+                var luminances = new List<double>();
+                foreach (int x in xs)
+                {
+                    uint pixel = GetPixel(hdc, x, y);
+                    if (pixel == 0xFFFFFFFF) continue;
+                    int r = (int)(pixel & 0x000000FF);
+                    int g = (int)((pixel & 0x0000FF00) >> 8);
+                    int b = (int)((pixel & 0x00FF0000) >> 16);
+                    double lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                    luminances.Add(lum);
+                }
+
+                if (luminances.Count == 0) return null;
+                luminances.Sort();
+                double median = luminances[luminances.Count / 2];
+                return median < 138.0;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                ReleaseDC(IntPtr.Zero, hdc);
+            }
+        }
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
@@ -1180,7 +1235,9 @@ namespace AntigravityQuotaCapsule
                     _missingHostTicks = 0;
                 }
 
-                bool dark = ReadSystemDarkTheme();
+                bool dark = _hasLastTargetRect
+                    ? (NativeMethods.SampleWindowHeaderIsDark(_lastTargetRect) ?? ReadSystemDarkTheme())
+                    : ReadSystemDarkTheme();
                 if (dark != _isDarkTheme)
                 {
                     _isDarkTheme = dark;
@@ -2128,6 +2185,16 @@ namespace AntigravityQuotaCapsule
                     _lastTargetRect = rect;
                     _hasLastTargetRect = true;
                     PositionRelativeToRect(rect, detected);
+
+                    // 实时采样目标窗口顶栏真实亮度，防止 Windows 浅色主题下在深色客户端里黑字隐身
+                    bool? sampledDark = NativeMethods.SampleWindowHeaderIsDark(rect);
+                    if (sampledDark.HasValue && sampledDark.Value != _isDarkTheme)
+                    {
+                        _isDarkTheme = sampledDark.Value;
+                        ApplyTheme();
+                        BuildContextMenu();
+                        RenderPools(force: true);
+                    }
                 }
 
                 if (Visibility != Visibility.Visible)

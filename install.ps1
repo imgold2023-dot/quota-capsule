@@ -144,12 +144,12 @@ if ($env:ANTIGRAVITY_LS_ADDRESS -and $env:ANTIGRAVITY_CSRF_TOKEN) {
   }
 }
 
-# 若当前有 Antigravity 或 Codex 正在运行且尚未拉起，则立即启动悬浮胶囊
+# 若当前有 Antigravity 或 Codex 正在运行且尚未拉起，通过 explorer.exe 脱离终端会话拉起悬浮胶囊
 $agAlive = @(Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue).Count -gt 0
 $cxAlive = @(Get-Process -Name "codex" -ErrorAction SilentlyContinue).Count -gt 0
 if (($agAlive -or $cxAlive) -and @(Get-Process -Name "QuotaCapsule" -ErrorAction SilentlyContinue).Count -eq 0) {
-  Start-Process -FilePath $capsuleExe
-  Start-Sleep -Milliseconds 800
+  Start-Process -FilePath "explorer.exe" -ArgumentList "`"$capsuleExe`""
+  Start-Sleep -Milliseconds 1000
 }
 if (@(Get-Process -Name "QuotaCapsule" -ErrorAction SilentlyContinue).Count -gt 0) {
   Write-Host "`n悬浮胶囊已立即启动并运行中！" -ForegroundColor Green
