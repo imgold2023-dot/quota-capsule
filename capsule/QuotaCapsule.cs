@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -174,6 +175,225 @@ namespace AntigravityQuotaCapsule
 
         [DataMember(Name = "result")]
         public CodexLiveResult Result { get; set; }
+    }
+
+    [DataContract]
+    public class GithubReleaseAsset
+    {
+        [DataMember(Name = "name")]
+        public string Name { get; set; }
+
+        [DataMember(Name = "browser_download_url")]
+        public string BrowserDownloadUrl { get; set; }
+
+        [DataMember(Name = "size")]
+        public long Size { get; set; }
+    }
+
+    [DataContract]
+    public class GithubReleaseInfo
+    {
+        [DataMember(Name = "tag_name")]
+        public string TagName { get; set; }
+
+        [DataMember(Name = "html_url")]
+        public string HtmlUrl { get; set; }
+
+        [DataMember(Name = "body")]
+        public string Body { get; set; }
+
+        [DataMember(Name = "assets")]
+        public List<GithubReleaseAsset> Assets { get; set; }
+    }
+
+    public sealed class UpdateCheckResult
+    {
+        public bool Ok { get; set; }
+        public bool HasUpdate { get; set; }
+        public string LatestVersion { get; set; }
+        public string DownloadUrl { get; set; }
+        public string ReleasePageUrl { get; set; }
+        public string ReleaseNotes { get; set; }
+        public string Error { get; set; }
+    }
+
+    // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
+    public static class UpdateChecker
+    {
+        public const string CurrentVersion = "2.2.0";
+        public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
+
+        private static readonly DataContractJsonSerializer ReleaseSerializer =
+            new DataContractJsonSerializer(typeof(GithubReleaseInfo));
+
+        public static UpdateCheckResult CheckLatestRelease()
+        {
+            var res = new UpdateCheckResult { Ok = false };
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                var req = (HttpWebRequest)WebRequest.Create(LatestReleaseApiUrl);
+                req.Method = "GET";
+                req.Timeout = 10000;
+                req.ReadWriteTimeout = 10000;
+                req.UserAgent = "QuotaCapsule/" + CurrentVersion;
+                req.Accept = "application/vnd.github+json";
+
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var stream = resp.GetResponseStream())
+                {
+                    if (stream == null)
+                    {
+                        res.Error = "远程返回空响应";
+                        return res;
+                    }
+                    var info = (GithubReleaseInfo)ReleaseSerializer.ReadObject(stream);
+                    if (info == null || string.IsNullOrWhiteSpace(info.TagName))
+                    {
+                        res.Error = "未解析到版本信息";
+                        return res;
+                    }
+
+                    string latestVer = NormalizeVersionString(info.TagName);
+                    string downloadUrl = null;
+                    if (info.Assets != null)
+                    {
+                        foreach (var a in info.Assets)
+                        {
+                            if (a != null && string.Equals(a.Name, "QuotaCapsule.exe", StringComparison.OrdinalIgnoreCase))
+                            {
+                                downloadUrl = a.BrowserDownloadUrl;
+                                break;
+                            }
+                        }
+                    }
+
+                    res.Ok = true;
+                    res.LatestVersion = latestVer;
+                    res.DownloadUrl = downloadUrl;
+                    res.ReleasePageUrl = info.HtmlUrl;
+                    res.ReleaseNotes = info.Body;
+                    res.HasUpdate = IsNewerVersion(latestVer, CurrentVersion);
+                    return res;
+                }
+            }
+            catch (Exception ex)
+            {
+                res.Error = ex.Message;
+                return res;
+            }
+        }
+
+        public static string NormalizeVersionString(string tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return "0.0.0";
+            string s = tag.Trim();
+            if (s.StartsWith("v", StringComparison.OrdinalIgnoreCase)) s = s.Substring(1);
+            int dash = s.IndexOf('-');
+            if (dash > 0) s = s.Substring(0, dash);
+            return s;
+        }
+
+        public static bool IsNewerVersion(string candidate, string current)
+        {
+            Version vCand, vCurr;
+            if (Version.TryParse(NormalizeVersionString(candidate), out vCand) &&
+                Version.TryParse(NormalizeVersionString(current), out vCurr))
+            {
+                return vCand > vCurr;
+            }
+            return false;
+        }
+
+        public static string DownloadAndApplyUpdate(UpdateCheckResult update)
+        {
+            if (update == null || string.IsNullOrEmpty(update.DownloadUrl))
+            {
+                return "当前版本发布页未包含可执行文件附件，请手动前往 GitHub 下载。";
+            }
+
+            string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+            string tempDir = System.IO.Path.GetTempPath();
+            string tempExe = System.IO.Path.Combine(tempDir, "QuotaCapsule_update_" + update.LatestVersion + ".exe");
+
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                var req = (HttpWebRequest)WebRequest.Create(update.DownloadUrl);
+                req.Method = "GET";
+                req.Timeout = 30000;
+                req.ReadWriteTimeout = 30000;
+                req.UserAgent = "QuotaCapsule/" + CurrentVersion;
+                req.AllowAutoRedirect = true;
+
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var rs = resp.GetResponseStream())
+                using (var fs = new FileStream(tempExe, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    if (rs == null) return "下载流为空";
+                    rs.CopyTo(fs);
+                }
+
+                // 校验下载文件完整性（非空且包含有效 Windows PE 头 "MZ"）
+                var fi = new FileInfo(tempExe);
+                if (!fi.Exists || fi.Length < 16384)
+                {
+                    try { File.Delete(tempExe); } catch { }
+                    return "下载的文件大小异常，已取消更新。";
+                }
+                using (var fs = new FileStream(tempExe, FileMode.Open, FileAccess.Read))
+                {
+                    int b0 = fs.ReadByte();
+                    int b1 = fs.ReadByte();
+                    if (b0 != 'M' || b1 != 'Z')
+                    {
+                        fs.Close();
+                        try { File.Delete(tempExe); } catch { }
+                        return "下载的文件不是有效的 Windows 程序，已取消更新。";
+                    }
+                }
+
+                // 生成原地原子替换并自动重启脚本
+                string updaterBat = System.IO.Path.Combine(tempDir, "quota_capsule_self_update.cmd");
+                string batContent =
+                    "@echo off\r\n" +
+                    "chcp 65001 >nul\r\n" +
+                    "timeout /t 1 /nobreak >nul\r\n" +
+                    "taskkill /F /IM QuotaCapsule.exe >nul 2>&1\r\n" +
+                    "set RETRIES=0\r\n" +
+                    ":retry\r\n" +
+                    "copy /Y \"" + tempExe + "\" \"" + selfExe + "\" >nul 2>&1\r\n" +
+                    "if errorlevel 1 (\r\n" +
+                    "  set /a RETRIES+=1\r\n" +
+                    "  if %RETRIES% LSS 12 (\r\n" +
+                    "    timeout /t 1 /nobreak >nul\r\n" +
+                    "    goto retry\r\n" +
+                    "  )\r\n" +
+                    "  exit /b 1\r\n" +
+                    ")\r\n" +
+                    "del /F /Q \"" + tempExe + "\" >nul 2>&1\r\n" +
+                    "start \"\" \"" + selfExe + "\"\r\n" +
+                    "del /F /Q \"%~f0\" >nul 2>&1\r\n";
+
+                File.WriteAllText(updaterBat, batContent, new UTF8Encoding(false));
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/c \"" + updaterBat + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                Process.Start(psi);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(tempExe)) File.Delete(tempExe); } catch { }
+                return "下载更新失败：" + ex.Message;
+            }
+        }
     }
 
     [DataContract]
@@ -871,10 +1091,13 @@ namespace AntigravityQuotaCapsule
         private StackPanel _poolsPanel;
         private MenuItem _installAgyMenuItem;
         private MenuItem _loginAgyMenuItem;
+        private MenuItem _updateMenuItem;
         private ContextMenu _contextMenu;
 
         private volatile QuotaSnapshot _antigravitySnapshot;
         private volatile QuotaSnapshot _codexSnapshot;
+        private volatile UpdateCheckResult _availableUpdate;
+        private volatile bool _isUpdating = false;
         private HostClient _activeClient = HostClient.Antigravity;
         private HostClient _lastRenderedClient = HostClient.None;
         private string _lastRenderedSignature = "";
@@ -935,6 +1158,7 @@ namespace AntigravityQuotaCapsule
             RenderPools(force: true);
             StartAntigravityLivePollingThread();
             StartCodexLivePollingThread();
+            StartBackgroundUpdateCheckThread();
 
             _windowTrackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
             _windowTrackTimer.Tick += (s, e) => SyncWindowVisibilityAndPosition();
@@ -1027,6 +1251,39 @@ namespace AntigravityQuotaCapsule
             {
                 IsBackground = true,
                 Name = "CodexLiveQuotaPoller"
+            };
+            thread.Start();
+        }
+
+        private void StartBackgroundUpdateCheckThread()
+        {
+            var thread = new Thread(() =>
+            {
+                // 启动后先延迟 8 秒，避免影响首屏额度拉取
+                for (int i = 0; i < 8 && !_stopBackground; i++)
+                {
+                    Thread.Sleep(1000);
+                }
+
+                while (!_stopBackground)
+                {
+                    UpdateCheckResult res = UpdateChecker.CheckLatestRelease();
+                    if (res != null && res.Ok && res.HasUpdate)
+                    {
+                        _availableUpdate = res;
+                        Dispatcher.BeginInvoke(new Action(() => RenderPools(force: true)));
+                    }
+
+                    // 每 6 小时静默检查一次
+                    for (int i = 0; i < 6 * 3600 && !_stopBackground; i++)
+                    {
+                        Thread.Sleep(1000);
+                    }
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "QuotaCapsuleUpdateChecker"
             };
             thread.Start();
         }
@@ -1170,6 +1427,13 @@ namespace AntigravityQuotaCapsule
                 SyncWindowVisibilityAndPosition();
             };
 
+            _updateMenuItem = new MenuItem
+            {
+                Header = "检查更新（当前 v" + UpdateChecker.CurrentVersion + "）",
+                Style = itemStyle
+            };
+            _updateMenuItem.Click += (s, e) => HandleUpdateMenuClick();
+
             var exitItem = new MenuItem { Header = "退出额度胶囊", Style = itemStyle };
             exitItem.Click += (s, e) => Application.Current.Shutdown();
 
@@ -1178,6 +1442,7 @@ namespace AntigravityQuotaCapsule
             menu.Items.Add(_loginAgyMenuItem);
             menu.Items.Add(alwaysShowItem);
             menu.Items.Add(resetPosItem);
+            menu.Items.Add(_updateMenuItem);
             menu.Items.Add(CreateModernSeparator());
             menu.Items.Add(exitItem);
 
@@ -1189,10 +1454,87 @@ namespace AntigravityQuotaCapsule
                 bool needLogin = hasAgy && agSnap != null && !agSnap.Ok &&
                                  string.Equals(agSnap.Error, "AGY_AUTH_REQUIRED", StringComparison.Ordinal);
                 _loginAgyMenuItem.Visibility = needLogin ? Visibility.Visible : Visibility.Collapsed;
+
+                UpdateCheckResult upd = _availableUpdate;
+                if (_isUpdating)
+                {
+                    _updateMenuItem.Header = "正在下载并安装更新…";
+                    _updateMenuItem.IsEnabled = false;
+                }
+                else if (upd != null && upd.HasUpdate)
+                {
+                    _updateMenuItem.Header = "更新到 v" + upd.LatestVersion + "（发现新版本）";
+                    _updateMenuItem.IsEnabled = true;
+                }
+                else
+                {
+                    _updateMenuItem.Header = "检查更新（当前 v" + UpdateChecker.CurrentVersion + "）";
+                    _updateMenuItem.IsEnabled = true;
+                }
             };
 
             _contextMenu = menu;
             _capsuleBorder.ContextMenu = menu;
+        }
+
+        private void HandleUpdateMenuClick()
+        {
+            if (_isUpdating) return;
+            UpdateCheckResult cached = _availableUpdate;
+            if (cached != null && cached.HasUpdate)
+            {
+                PromptAndInstallUpdate(cached);
+                return;
+            }
+
+            _isUpdating = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                UpdateCheckResult res = UpdateChecker.CheckLatestRelease();
+                _isUpdating = false;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!res.Ok)
+                    {
+                        MessageBox.Show("检查更新失败：" + res.Error, "Quota Capsule 更新", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                    if (!res.HasUpdate)
+                    {
+                        MessageBox.Show("当前已是最新版本（v" + UpdateChecker.CurrentVersion + "）。", "Quota Capsule 更新", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+                    _availableUpdate = res;
+                    RenderPools(force: true);
+                    PromptAndInstallUpdate(res);
+                }));
+            });
+        }
+
+        private void PromptAndInstallUpdate(UpdateCheckResult upd)
+        {
+            string msg = "发现新版本 v" + upd.LatestVersion + "（当前 v" + UpdateChecker.CurrentVersion + "）。\n\n是否立即从 GitHub 下载并自动完成原地更新与重启？";
+            if (MessageBox.Show(msg, "Quota Capsule 远程更新", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            _isUpdating = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string err = UpdateChecker.DownloadAndApplyUpdate(upd);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _isUpdating = false;
+                    if (!string.IsNullOrEmpty(err))
+                    {
+                        MessageBox.Show(err, "Quota Capsule 远程更新", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                    // 外部替换脚本已启动，优雅退出自身等待自动拉起新版
+                    Application.Current.Shutdown();
+                }));
+            });
         }
 
         private Style CreateModernContextMenuStyle()
@@ -1538,7 +1880,9 @@ namespace AntigravityQuotaCapsule
         private string ComputeSignature(HostClient client, QuotaSnapshot snap)
         {
             var sb = new StringBuilder();
-            sb.Append(client).Append('|').Append(_isDarkTheme).Append('|');
+            UpdateCheckResult upd = _availableUpdate;
+            sb.Append(client).Append('|').Append(_isDarkTheme).Append('|')
+              .Append(upd != null && upd.HasUpdate ? upd.LatestVersion : "").Append('|');
             if (snap == null || !snap.Ok || snap.Pools == null)
             {
                 bool missingAgy = client == HostClient.Antigravity &&
@@ -1704,6 +2048,24 @@ namespace AntigravityQuotaCapsule
                 }
 
                 _poolsPanel.Children.Add(itemPanel);
+            }
+
+            // 发现新版本时，在最右侧以极克制的微标提示（不破坏极简美感，点击或右键即可一键更新）
+            UpdateCheckResult avail = _availableUpdate;
+            if (avail != null && avail.HasUpdate)
+            {
+                var badge = new TextBlock
+                {
+                    Text = "↑",
+                    FontFamily = UiFont,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = new SolidColorBrush(_isDarkTheme ? Color.FromRgb(108, 178, 255) : Color.FromRgb(37, 99, 235)),
+                    Margin = new Thickness(7, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "发现新版本 v" + avail.LatestVersion + "，右键一键更新"
+                };
+                _poolsPanel.Children.Add(badge);
             }
         }
 
@@ -2071,7 +2433,7 @@ namespace AntigravityQuotaCapsule
                         string resp;
                         if (trimmed.IndexOf("\"initialize\"", StringComparison.Ordinal) >= 0)
                         {
-                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"serverInfo\":{\"name\":\"quota-capsule\",\"version\":\"2.1.0\"}}}";
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"serverInfo\":{\"name\":\"quota-capsule\",\"version\":\"" + UpdateChecker.CurrentVersion + "\"}}}";
                         }
                         else if (trimmed.IndexOf("\"tools/list\"", StringComparison.Ordinal) >= 0)
                         {
