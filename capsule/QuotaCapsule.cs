@@ -221,7 +221,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.5.0";
+        public const string CurrentVersion = "2.5.1";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -447,6 +447,29 @@ namespace AntigravityQuotaCapsule
         public const uint SWP_NOMOVE = 0x0002;
         public const uint SWP_NOACTIVATE = 0x0010;
         public const uint SWP_SHOWWINDOW = 0x0040;
+        public const int WH_MOUSE_LL = 14;
+        public const int WM_LBUTTONDOWN = 0x0201;
+        public const int WM_RBUTTONDOWN = 0x0204;
+        public const int WM_MBUTTONDOWN = 0x0207;
+
+        public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSLLHOOKSTRUCT
+        {
+            public POINT pt;
+            public uint mouseData;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT
@@ -484,6 +507,19 @@ namespace AntigravityQuotaCapsule
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr GetModuleHandle(string lpModuleName);
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetDC(IntPtr hWnd);
@@ -1167,6 +1203,8 @@ namespace AntigravityQuotaCapsule
         private MenuItem _styleGhostMenuItem;
         private MenuItem _styleMechMenuItem;
         private ContextMenu _contextMenu;
+        private IntPtr _menuDismissHook = IntPtr.Zero;
+        private NativeMethods.LowLevelMouseProc _menuDismissProc;
 
         private volatile QuotaSnapshot _antigravitySnapshot;
         private volatile QuotaSnapshot _codexSnapshot;
@@ -1409,10 +1447,80 @@ namespace AntigravityQuotaCapsule
 
         private void OnWindowClosed(object sender, EventArgs e)
         {
+            UninstallMenuDismissHook();
             _stopBackground = true;
             _agPollSignal.Set();
             _codexPollSignal.Set();
             _codexLiveClient.Dispose();
+        }
+
+        private void InstallMenuDismissHook()
+        {
+            if (_menuDismissHook != IntPtr.Zero) return;
+            _menuDismissProc = OnGlobalMouseEventWhileMenuOpen;
+            try
+            {
+                using (Process curProc = Process.GetCurrentProcess())
+                using (ProcessModule curMod = curProc.MainModule)
+                {
+                    IntPtr hMod = NativeMethods.GetModuleHandle(curMod != null ? curMod.ModuleName : null);
+                    _menuDismissHook = NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _menuDismissProc, hMod, 0);
+                }
+            }
+            catch
+            {
+                _menuDismissHook = IntPtr.Zero;
+            }
+        }
+
+        private void UninstallMenuDismissHook()
+        {
+            if (_menuDismissHook != IntPtr.Zero)
+            {
+                try { NativeMethods.UnhookWindowsHookEx(_menuDismissHook); } catch { }
+                _menuDismissHook = IntPtr.Zero;
+            }
+        }
+
+        private IntPtr OnGlobalMouseEventWhileMenuOpen(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0)
+            {
+                int msg = wParam.ToInt32();
+                if (msg == NativeMethods.WM_LBUTTONDOWN || msg == NativeMethods.WM_RBUTTONDOWN || msg == NativeMethods.WM_MBUTTONDOWN)
+                {
+                    var info = (NativeMethods.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(NativeMethods.MSLLHOOKSTRUCT));
+                    int clickX = info.pt.X;
+                    int clickY = info.pt.Y;
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (_contextMenu == null || !_contextMenu.IsOpen) return;
+                        try
+                        {
+                            var src = PresentationSource.FromVisual(_contextMenu) as HwndSource;
+                            if (src != null)
+                            {
+                                NativeMethods.RECT menuRect;
+                                if (NativeMethods.GetWindowRect(src.Handle, out menuRect))
+                                {
+                                    bool inside = clickX >= menuRect.Left && clickX <= menuRect.Right &&
+                                                  clickY >= menuRect.Top && clickY <= menuRect.Bottom;
+                                    if (!inside)
+                                    {
+                                        _contextMenu.IsOpen = false;
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                        catch
+                        {
+                        }
+                        _contextMenu.IsOpen = false;
+                    }));
+                }
+            }
+            return NativeMethods.CallNextHookEx(_menuDismissHook, nCode, wParam, lParam);
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
@@ -1680,7 +1788,12 @@ namespace AntigravityQuotaCapsule
                     _updateMenuItem.Header = "检查更新（v" + UpdateChecker.CurrentVersion + "）";
                     _updateMenuItem.IsEnabled = true;
                 }
+
+                // 右键菜单打开时挂载临时鼠标监听，点击菜单外任意位置立刻关闭
+                InstallMenuDismissHook();
             };
+
+            menu.Closed += (s, e) => UninstallMenuDismissHook();
 
             _contextMenu = menu;
             _capsuleBorder.ContextMenu = menu;
