@@ -221,7 +221,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.6.1";
+        public const string CurrentVersion = "2.7.0";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -491,6 +491,9 @@ namespace AntigravityQuotaCapsule
         [DataMember(Name = "codexDockEdge")]
         public string CodexDockEdgeName { get; set; }
 
+        [DataMember(Name = "forceMicroMode")]
+        public bool ForceMicroMode { get; set; }
+
         public static CapsulePrefs CreateDefault()
         {
             return new CapsulePrefs
@@ -602,6 +605,324 @@ namespace AntigravityQuotaCapsule
 
         [DllImport("gdi32.dll")]
         public static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool BitBlt(IntPtr hdcDest, int nXDest, int nYDest, int nWidth, int nHeight, IntPtr hdcSrc, int nXSrc, int nYSrc, int dwRop);
+
+        [DllImport("gdi32.dll")]
+        public static extern int GetDIBits(IntPtr hdc, IntPtr hbmp, uint uStartScan, uint cScanLines, byte[] lpvBits, ref BITMAPINFO lpbi, uint uUsage);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool DeleteDC(IntPtr hdc);
+
+        public const int SRCCOPY = 0x00CC0020;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAPINFOHEADER
+        {
+            public uint biSize;
+            public int biWidth;
+            public int biHeight;
+            public ushort biPlanes;
+            public ushort biBitCount;
+            public uint biCompression;
+            public uint biSizeImage;
+            public int biXPelsPerMeter;
+            public int biYPelsPerMeter;
+            public uint biClrUsed;
+            public uint biClrImportant;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAPINFO
+        {
+            public BITMAPINFOHEADER bmiHeader;
+            public uint bmiColors;
+        }
+
+        public sealed class HeaderScanResult
+        {
+            public Color BgColor;
+            public bool IsDark;
+            public int ColStepPx;
+            public int WidthPx;
+            public bool[] OccupiedCols;
+        }
+
+        // 高速单次 BitBlt 扫描目标窗口水平像素带（耗时 < 1ms），用局部像素梯度识别文字/图标占用
+        public static HeaderScanResult ScanHeaderBar(RECT windowRectPx, int bandTopScreenPx, int bandHeightPx, int colStepPx)
+        {
+            int width = windowRectPx.Right - windowRectPx.Left;
+            int bandHeight = Math.Max(16, Math.Min(140, bandHeightPx));
+            if (width < 260) return null;
+
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return null;
+            IntPtr memDc = IntPtr.Zero;
+            IntPtr hBmp = IntPtr.Zero;
+            IntPtr oldObj = IntPtr.Zero;
+            try
+            {
+                memDc = CreateCompatibleDC(screenDc);
+                if (memDc == IntPtr.Zero) return null;
+                hBmp = CreateCompatibleBitmap(screenDc, width, bandHeight);
+                if (hBmp == IntPtr.Zero) return null;
+                oldObj = SelectObject(memDc, hBmp);
+
+                int scanY = Math.Max(0, bandTopScreenPx);
+                if (!BitBlt(memDc, 0, 0, width, bandHeight, screenDc, windowRectPx.Left, scanY, SRCCOPY))
+                {
+                    return null;
+                }
+
+                var bmi = new BITMAPINFO();
+                bmi.bmiHeader.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
+                bmi.bmiHeader.biWidth = width;
+                bmi.bmiHeader.biHeight = -bandHeight; // top-down
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = 0; // BI_RGB
+
+                byte[] pixels = new byte[width * bandHeight * 4];
+                int lines = GetDIBits(memDc, hBmp, 0, (uint)bandHeight, pixels, ref bmi, 0);
+                if (lines <= 0) return null;
+
+                // 量化分桶统计众数 RGB，精准得出顶栏纯底色（避开少量文字和彩色图标）
+                var hist = new Dictionary<int, int>();
+                int bestBucket = 0;
+                int bestCount = -1;
+                int stride = width * 4;
+                for (int y = 0; y < bandHeight; y += 2)
+                {
+                    int rowOff = y * stride;
+                    for (int x = 40; x < width - 140; x += 4)
+                    {
+                        int off = rowOff + x * 4;
+                        int b = pixels[off] >> 3;
+                        int g = pixels[off + 1] >> 3;
+                        int r = pixels[off + 2] >> 3;
+                        int key = (r << 10) | (g << 5) | b;
+                        int cnt;
+                        hist.TryGetValue(key, out cnt);
+                        cnt++;
+                        hist[key] = cnt;
+                        if (cnt > bestCount)
+                        {
+                            bestCount = cnt;
+                            bestBucket = key;
+                        }
+                    }
+                }
+
+                byte bgR = (byte)(((bestBucket >> 10) & 31) * 8 + 4);
+                byte bgG = (byte)(((bestBucket >> 5) & 31) * 8 + 4);
+                byte bgB = (byte)((bestBucket & 31) * 8 + 4);
+
+                int colCount = (width + colStepPx - 1) / colStepPx;
+                bool[] occupied = new bool[colCount];
+                for (int c = 0; c < colCount; c++)
+                {
+                    int xStart = c * colStepPx;
+                    int xEnd = Math.Min(width - 1, xStart + colStepPx);
+                    int edgePixels = 0;
+                    // 局部像素梯度检测：任何纯色区（无论纯黑主区还是深灰侧边栏）梯度均为 0，绝不误判；
+                    // 而文字、图标、⋮ 三点、边框的相邻像素必然产生显著边缘跳变，100% 精准捕捉！
+                    for (int y = 0; y < bandHeight - 1; y++)
+                    {
+                        int rowOff = y * stride;
+                        int nextRowOff = (y + 1) * stride;
+                        for (int x = xStart; x < xEnd; x++)
+                        {
+                            int off = rowOff + x * 4;
+                            int offR = off + 4;
+                            int offD = nextRowOff + x * 4;
+                            int gx = Math.Max(Math.Abs(pixels[off] - pixels[offR]),
+                                     Math.Max(Math.Abs(pixels[off + 1] - pixels[offR + 1]),
+                                              Math.Abs(pixels[off + 2] - pixels[offR + 2])));
+                            int gy = Math.Max(Math.Abs(pixels[off] - pixels[offD]),
+                                     Math.Max(Math.Abs(pixels[off + 1] - pixels[offD + 1]),
+                                              Math.Abs(pixels[off + 2] - pixels[offD + 2])));
+                            if (gx > 24 || gy > 24)
+                            {
+                                edgePixels++;
+                                if (edgePixels >= 2) break;
+                            }
+                        }
+                        if (edgePixels >= 2) break;
+                    }
+                    occupied[c] = edgePixels >= 2;
+                }
+
+                double lum = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+                return new HeaderScanResult
+                {
+                    BgColor = Color.FromRgb(bgR, bgG, bgB),
+                    IsDark = lum < 138.0,
+                    ColStepPx = colStepPx,
+                    WidthPx = width,
+                    OccupiedCols = occupied
+                };
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (oldObj != IntPtr.Zero && memDc != IntPtr.Zero) SelectObject(memDc, oldObj);
+                if (hBmp != IntPtr.Zero) DeleteObject(hBmp);
+                if (memDc != IntPtr.Zero) DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        public sealed class VerticalScanResult
+        {
+            public Color BgColor;
+            public bool IsDark;
+            public int RowStepPx;
+            public int HeightPx;
+            public bool[] OccupiedRows;
+        }
+
+        // 高速单次 BitBlt 扫描竖屏胶囊所在列的垂直像素带，用于左右侧竖排模式的上下自动避让
+        public static VerticalScanResult ScanVerticalStrip(RECT windowRectPx, int stripLeftScreenPx, int stripWidthPx, int rowStepPx)
+        {
+            int height = windowRectPx.Bottom - windowRectPx.Top;
+            int w = Math.Max(16, Math.Min(180, stripWidthPx));
+            if (height < 220) return null;
+
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return null;
+            IntPtr memDc = IntPtr.Zero;
+            IntPtr hBmp = IntPtr.Zero;
+            IntPtr oldObj = IntPtr.Zero;
+            try
+            {
+                memDc = CreateCompatibleDC(screenDc);
+                if (memDc == IntPtr.Zero) return null;
+                hBmp = CreateCompatibleBitmap(screenDc, w, height);
+                if (hBmp == IntPtr.Zero) return null;
+                oldObj = SelectObject(memDc, hBmp);
+
+                int scanX = Math.Max(0, stripLeftScreenPx);
+                if (!BitBlt(memDc, 0, 0, w, height, screenDc, scanX, windowRectPx.Top, SRCCOPY))
+                {
+                    return null;
+                }
+
+                var bmi = new BITMAPINFO();
+                bmi.bmiHeader.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
+                bmi.bmiHeader.biWidth = w;
+                bmi.bmiHeader.biHeight = -height;
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = 0;
+
+                byte[] pixels = new byte[w * height * 4];
+                int lines = GetDIBits(memDc, hBmp, 0, (uint)height, pixels, ref bmi, 0);
+                if (lines <= 0) return null;
+
+                var hist = new Dictionary<int, int>();
+                int bestBucket = 0;
+                int bestCount = -1;
+                int stride = w * 4;
+                for (int y = 40; y < height - 40; y += 4)
+                {
+                    int rowOff = y * stride;
+                    for (int x = 0; x < w; x += 4)
+                    {
+                        int off = rowOff + x * 4;
+                        int b = pixels[off] >> 3;
+                        int g = pixels[off + 1] >> 3;
+                        int r = pixels[off + 2] >> 3;
+                        int key = (r << 10) | (g << 5) | b;
+                        int cnt;
+                        hist.TryGetValue(key, out cnt);
+                        cnt++;
+                        hist[key] = cnt;
+                        if (cnt > bestCount)
+                        {
+                            bestCount = cnt;
+                            bestBucket = key;
+                        }
+                    }
+                }
+
+                byte bgR = (byte)(((bestBucket >> 10) & 31) * 8 + 4);
+                byte bgG = (byte)(((bestBucket >> 5) & 31) * 8 + 4);
+                byte bgB = (byte)((bestBucket & 31) * 8 + 4);
+
+                int rowCount = (height + rowStepPx - 1) / rowStepPx;
+                bool[] occupied = new bool[rowCount];
+                for (int rIdx = 0; rIdx < rowCount; rIdx++)
+                {
+                    int yStart = rIdx * rowStepPx;
+                    int yEnd = Math.Min(height - 1, yStart + rowStepPx);
+                    int edgePixels = 0;
+                    for (int y = yStart; y < yEnd; y++)
+                    {
+                        int rowOff = y * stride;
+                        int nextRowOff = (y + 1) * stride;
+                        for (int x = 0; x < w - 1; x += 2)
+                        {
+                            int off = rowOff + x * 4;
+                            int offR = off + 4;
+                            int offD = nextRowOff + x * 4;
+                            int gx = Math.Max(Math.Abs(pixels[off] - pixels[offR]),
+                                     Math.Max(Math.Abs(pixels[off + 1] - pixels[offR + 1]),
+                                              Math.Abs(pixels[off + 2] - pixels[offR + 2])));
+                            int gy = Math.Max(Math.Abs(pixels[off] - pixels[offD]),
+                                     Math.Max(Math.Abs(pixels[off + 1] - pixels[offD + 1]),
+                                              Math.Abs(pixels[off + 2] - pixels[offD + 2])));
+                            if (gx > 24 || gy > 24)
+                            {
+                                edgePixels++;
+                                if (edgePixels >= 2) break;
+                            }
+                        }
+                        if (edgePixels >= 2) break;
+                    }
+                    occupied[rIdx] = edgePixels >= 2;
+                }
+
+                double lum = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+                return new VerticalScanResult
+                {
+                    BgColor = Color.FromRgb(bgR, bgG, bgB),
+                    IsDark = lum < 138.0,
+                    RowStepPx = rowStepPx,
+                    HeightPx = height,
+                    OccupiedRows = occupied
+                };
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (oldObj != IntPtr.Zero && memDc != IntPtr.Zero) SelectObject(memDc, oldObj);
+                if (hBmp != IntPtr.Zero) DeleteObject(hBmp);
+                if (memDc != IntPtr.Zero) DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
 
         // 采样目标窗口顶栏背景真实亮度（避开胶囊自身区域），准确判断宿主是深色还是浅色界面
         public static bool? SampleWindowHeaderIsDark(RECT windowRectPx)
@@ -1264,6 +1585,13 @@ namespace AntigravityQuotaCapsule
         Bottom
     }
 
+    public enum DisplayDensity
+    {
+        Full,
+        Compact,
+        Micro
+    }
+
     // 独立透明无焦点液态吸附光丝层：极简克制，仅在拖拽进入边缘吸附区及触边融合瞬间显示，鼠标完全穿透
     public sealed class LiquidDockOverlay : Window
     {
@@ -1583,6 +1911,7 @@ namespace AntigravityQuotaCapsule
         private MenuItem _styleParentMenuItem;
         private MenuItem _styleGhostMenuItem;
         private MenuItem _styleMechMenuItem;
+        private MenuItem _microModeMenuItem;
         private ContextMenu _contextMenu;
         private IntPtr _menuDismissHook = IntPtr.Zero;
         private NativeMethods.LowLevelMouseProc _menuDismissProc;
@@ -1601,6 +1930,20 @@ namespace AntigravityQuotaCapsule
         private bool _isDragging = false;
         private bool _isSnapAnimating = false;
         private bool _isVerticalLayout = false;
+        private DisplayDensity _displayDensity = DisplayDensity.Full;
+        private bool _needsSolidBackdrop = false;
+        private Color _sampledHeaderBgColor = Color.FromRgb(18, 19, 22);
+        private bool _hasAutoDodgeTarget = false;
+        private double _autoDodgeOffsetFromRight = 0.0;
+        private bool _hasAutoDodgeTargetY = false;
+        private double _autoDodgeOffsetFromTop = 0.0;
+        private int _lastScannedHostWidthPx = 0;
+        private DateTime _lastHeaderScanUtc = DateTime.MinValue;
+        private DateTime _lastAutoDodgeUtc = DateTime.MinValue;
+        private DateTime _lastBackdropChangeUtc = DateTime.MinValue;
+        private DateTime _lastManualDragUtc = DateTime.MinValue;
+        private int _consecutiveDodges = 0;
+        private readonly Random _dodgeRng = new Random();
         private DockEdge _activeSnapEdge = DockEdge.None;
         private double _activeSnapStrength = 0.0;
         private LiquidDockOverlay _liquidOverlay;
@@ -1646,6 +1989,7 @@ namespace AntigravityQuotaCapsule
 
             _isDarkTheme = ReadSystemDarkTheme();
             _isVerticalLayout = IsSavedVerticalLayout(_activeClient);
+            _displayDensity = _prefs.ForceMicroMode ? DisplayDensity.Micro : DisplayDensity.Full;
             BuildVisualTree();
             BuildContextMenu();
 
@@ -1714,6 +2058,7 @@ namespace AntigravityQuotaCapsule
                         {
                             _antigravitySnapshot = snap;
                             _lastAgPollUtc = DateTime.UtcNow;
+                            if (snap.Ok) SaveAntigravityCache(snap);
                             Dispatcher.BeginInvoke(new Action(() => RenderPools(force: false)));
                         }
                     }
@@ -1900,7 +2245,8 @@ namespace AntigravityQuotaCapsule
                             if (_styleParentMenuItem != null && _styleParentMenuItem.IsSubmenuOpen)
                             {
                                 if (IsPointInsideVisual(_styleGhostMenuItem, clickX, clickY) ||
-                                    IsPointInsideVisual(_styleMechMenuItem, clickX, clickY))
+                                    IsPointInsideVisual(_styleMechMenuItem, clickX, clickY) ||
+                                    IsPointInsideVisual(_microModeMenuItem, clickX, clickY))
                                 {
                                     return;
                                 }
@@ -1977,6 +2323,8 @@ namespace AntigravityQuotaCapsule
                 Padding = new Thickness(10, 4, 10, 4),
                 SnapsToDevicePixels = true,
                 Cursor = Cursors.Hand,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = transformGroup
             };
@@ -2120,6 +2468,21 @@ namespace AntigravityQuotaCapsule
             };
             _styleMechMenuItem.Click += (s, e) => SwitchVisualStyleAnimated("mechanical");
 
+            _microModeMenuItem = new MenuItem
+            {
+                Header = "极微圆环（仅图标+圆环）",
+                IsCheckable = true,
+                IsChecked = _prefs.ForceMicroMode,
+                Style = itemStyle
+            };
+            _microModeMenuItem.Click += (s, e) =>
+            {
+                _prefs.ForceMicroMode = _microModeMenuItem.IsChecked;
+                SavePrefs();
+                SetDisplayDensity(_prefs.ForceMicroMode ? DisplayDensity.Micro : DisplayDensity.Full, animate: true);
+                if (_hasLastTargetRect) PositionRelativeToRect(_lastTargetRect, _activeClient);
+            };
+
             _styleParentMenuItem = new MenuItem
             {
                 Header = "外观风格",
@@ -2127,6 +2490,8 @@ namespace AntigravityQuotaCapsule
             };
             _styleParentMenuItem.Items.Add(_styleGhostMenuItem);
             _styleParentMenuItem.Items.Add(_styleMechMenuItem);
+            _styleParentMenuItem.Items.Add(CreateModernSeparator());
+            _styleParentMenuItem.Items.Add(_microModeMenuItem);
 
             var alwaysShowItem = new MenuItem
             {
@@ -2159,6 +2524,10 @@ namespace AntigravityQuotaCapsule
                     _prefs.DockEdgeName = "Top";
                 }
                 SetVerticalLayout(false, animate: true);
+                _hasAutoDodgeTarget = false;
+                _hasAutoDodgeTargetY = false;
+                _needsSolidBackdrop = false;
+                _displayDensity = _prefs.ForceMicroMode ? DisplayDensity.Micro : DisplayDensity.Full;
                 SavePrefs();
                 SyncWindowVisibilityAndPosition();
             };
@@ -2195,6 +2564,7 @@ namespace AntigravityQuotaCapsule
                 bool isMech = IsMechanicalStyle();
                 _styleGhostMenuItem.IsChecked = !isMech;
                 _styleMechMenuItem.IsChecked = isMech;
+                if (_microModeMenuItem != null) _microModeMenuItem.IsChecked = _prefs.ForceMicroMode;
 
                 if (_isUpdating)
                 {
@@ -2508,11 +2878,15 @@ namespace AntigravityQuotaCapsule
         {
             if (_capsuleBorder == null) return;
 
+            bool isMicro = _displayDensity == DisplayDensity.Micro;
+
             if (IsMechanicalStyle())
             {
                 // 方案 B（精密机械刻度）：哑光金属铭牌 + 1px 蚀刻边框 + 柔和贴地阴影
-                _capsuleBorder.CornerRadius = new CornerRadius(_isVerticalLayout ? 9 : 7);
-                _capsuleBorder.Padding = _isVerticalLayout ? new Thickness(10, 8, 10, 8) : new Thickness(11, 5, 11, 5);
+                _capsuleBorder.CornerRadius = new CornerRadius(isMicro ? 12 : (_isVerticalLayout ? 9 : 7));
+                _capsuleBorder.Padding = isMicro
+                    ? new Thickness(6, 4, 6, 4)
+                    : (_isVerticalLayout ? new Thickness(10, 8, 10, 8) : new Thickness(11, 5, 11, 5));
                 if (_isDarkTheme)
                 {
                     _capsuleBorder.Background = new LinearGradientBrush(
@@ -2542,8 +2916,10 @@ namespace AntigravityQuotaCapsule
             }
 
             // 方案 C（无界融屏 Ghost HUD）：零投影，平时完全透明，鼠标移上或拖拽才浮现微磨砂背板
-            _capsuleBorder.CornerRadius = new CornerRadius(_isVerticalLayout ? 9 : 8);
-            _capsuleBorder.Padding = _isVerticalLayout ? new Thickness(9, 7, 9, 7) : new Thickness(10, 4, 10, 4);
+            _capsuleBorder.CornerRadius = new CornerRadius(isMicro ? 12 : (_isVerticalLayout ? 9 : 8));
+            _capsuleBorder.Padding = isMicro
+                ? new Thickness(5, 3, 5, 3)
+                : (_isVerticalLayout ? new Thickness(9, 7, 9, 7) : new Thickness(10, 4, 10, 4));
             _capsuleBorder.Effect = null;
 
             if (_isHovered || _isDragging)
@@ -2558,6 +2934,14 @@ namespace AntigravityQuotaCapsule
                     _capsuleBorder.Background = new SolidColorBrush(Color.FromArgb(16, 0, 0, 0));
                     _capsuleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(26, 0, 0, 0));
                 }
+            }
+            else if (_needsSolidBackdrop)
+            {
+                // 顶栏无足够空白区时自动启用与顶栏同色的防重影底板，彻底杜绝文字重叠看不清
+                _capsuleBorder.Background = new SolidColorBrush(Color.FromArgb(240, _sampledHeaderBgColor.R, _sampledHeaderBgColor.G, _sampledHeaderBgColor.B));
+                _capsuleBorder.BorderBrush = new SolidColorBrush(_isDarkTheme
+                    ? Color.FromArgb(30, 255, 255, 255)
+                    : Color.FromArgb(24, 0, 0, 0));
             }
             else
             {
@@ -2676,11 +3060,34 @@ namespace AntigravityQuotaCapsule
             try
             {
                 if (!File.Exists(_antigravitySnapshotPath)) return;
+                // 超过 15 分钟的陈旧缓存不再显示，避免重启瞬间闪出过时的旧百分比
+                DateTime lastWriteUtc = File.GetLastWriteTimeUtc(_antigravitySnapshotPath);
+                if ((DateTime.UtcNow - lastWriteUtc).TotalMinutes > 15) return;
+
                 string json = File.ReadAllText(_antigravitySnapshotPath, Encoding.UTF8);
                 var serializer = new DataContractJsonSerializer(typeof(QuotaSnapshot));
                 using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
                 {
-                    _antigravitySnapshot = (QuotaSnapshot)serializer.ReadObject(ms);
+                    var loaded = (QuotaSnapshot)serializer.ReadObject(ms);
+                    if (loaded != null && loaded.Ok) _antigravitySnapshot = loaded;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void SaveAntigravityCache(QuotaSnapshot snap)
+        {
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(_antigravitySnapshotPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var serializer = new DataContractJsonSerializer(typeof(QuotaSnapshot));
+                using (var ms = new MemoryStream())
+                {
+                    serializer.WriteObject(ms, snap);
+                    File.WriteAllText(_antigravitySnapshotPath, Encoding.UTF8.GetString(ms.ToArray()), Encoding.UTF8);
                 }
             }
             catch
@@ -2693,7 +3100,8 @@ namespace AntigravityQuotaCapsule
             var sb = new StringBuilder();
             sb.Append(client).Append('|').Append(_isDarkTheme).Append('|')
               .Append(IsMechanicalStyle() ? "mech" : "ghost").Append('|')
-              .Append(_isVerticalLayout ? "V" : "H").Append('|');
+              .Append(_isVerticalLayout ? "V" : "H").Append('|')
+              .Append((int)_displayDensity).Append('|');
             if (snap == null || !snap.Ok || snap.Pools == null)
             {
                 bool missingAgy = client == HostClient.Antigravity &&
@@ -2784,6 +3192,12 @@ namespace AntigravityQuotaCapsule
                 return;
             }
 
+            if (_displayDensity == DisplayDensity.Micro)
+            {
+                RenderMicroRingPools(snapshot);
+                return;
+            }
+
             if (IsMechanicalStyle())
             {
                 RenderMechanicalPools(snapshot, labelBrush, mutedBrush, valueDefaultBrush);
@@ -2840,26 +3254,31 @@ namespace AntigravityQuotaCapsule
 
                 string poolName = string.IsNullOrWhiteSpace(pool.Name) ? "Model" : pool.Name.Trim();
 
+                bool compactHoriz = (_displayDensity == DisplayDensity.Compact) && !_isVerticalLayout;
+
                 row.Children.Add(new TextBlock
                 {
                     Text = GetPoolGlyph(poolName),
                     FontFamily = UiFont,
                     FontSize = 10,
-                    Foreground = accentBrush,
-                    Margin = new Thickness(0, 0, 4.5, 0),
+                    Foreground = GetPoolBrandBrush(poolName),
+                    Margin = new Thickness(0, 0, compactHoriz ? 3.5 : 4.5, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 });
 
-                row.Children.Add(new TextBlock
+                if (!compactHoriz)
                 {
-                    Text = poolName,
-                    FontFamily = UiFont,
-                    FontSize = 11.4,
-                    FontWeight = FontWeights.Medium,
-                    Foreground = labelBrush,
-                    Margin = new Thickness(0, 0, 5, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = poolName,
+                        FontFamily = UiFont,
+                        FontSize = 11.4,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = labelBrush,
+                        Margin = new Thickness(0, 0, 5, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
 
                 Brush percentBrush = string.Equals(pool.Status, "healthy", StringComparison.OrdinalIgnoreCase)
                     ? valueDefaultBrush
@@ -2877,7 +3296,7 @@ namespace AntigravityQuotaCapsule
                 Typography.SetNumeralAlignment(percentText, FontNumeralAlignment.Tabular);
                 row.Children.Add(percentText);
 
-                if (!string.IsNullOrWhiteSpace(pool.SecondaryNote))
+                if (!compactHoriz && !string.IsNullOrWhiteSpace(pool.SecondaryNote))
                 {
                     var noteText = new TextBlock
                     {
@@ -2925,6 +3344,236 @@ namespace AntigravityQuotaCapsule
                 col.Children.Add(underlineTrack);
                 _poolsPanel.Children.Add(col);
             }
+        }
+
+        // 极微圆环态（Micro）：仅保留 20x20px 抗锯齿圆环进度圈 + 居中模型图标，极小空间见缝插针
+        private void RenderMicroRingPools(QuotaSnapshot snapshot)
+        {
+            Color trackColor = _isDarkTheme
+                ? Color.FromArgb(40, 255, 255, 255)
+                : Color.FromArgb(34, 0, 0, 0);
+
+            for (int i = 0; i < snapshot.Pools.Count; i++)
+            {
+                QuotaPool pool = snapshot.Pools[i];
+                int clamped = Math.Max(0, Math.Min(100, pool.RemainingPercent));
+                Color accent = GetAccentColor(pool.Status);
+                string poolName = string.IsNullOrWhiteSpace(pool.Name) ? "Model" : pool.Name.Trim();
+                string tip = poolName + " " + clamped + "%" + (string.IsNullOrWhiteSpace(pool.SecondaryNote) ? "" : (" (" + pool.SecondaryNote + ")"));
+
+                var badge = CreateIconRingBadge(poolName, clamped, accent, trackColor, tip);
+                if (i > 0)
+                {
+                    badge.Margin = _isVerticalLayout
+                        ? new Thickness(0, 6, 0, 0)
+                        : new Thickness(7, 0, 0, 0);
+                }
+                _poolsPanel.Children.Add(badge);
+            }
+        }
+
+        // 模型专属品牌原色彩（用于极微圆环居中图标，一眼辨认模型身份）
+        private Brush GetPoolBrandBrush(string poolName)
+        {
+            if (!string.IsNullOrWhiteSpace(poolName))
+            {
+                if (poolName.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return new LinearGradientBrush(
+                        Color.FromRgb(86, 156, 255),
+                        Color.FromRgb(166, 124, 255),
+                        45
+                    );
+                }
+                if (poolName.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return new SolidColorBrush(_isDarkTheme
+                        ? Color.FromRgb(234, 134, 94)
+                        : Color.FromRgb(217, 119, 87));
+                }
+                if (poolName.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return new SolidColorBrush(_isDarkTheme
+                        ? Color.FromRgb(232, 236, 242)
+                        : Color.FromRgb(24, 26, 32));
+                }
+                if (poolName.IndexOf("Spark", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return new SolidColorBrush(Color.FromRgb(245, 183, 49));
+                }
+            }
+            return new SolidColorBrush(_isDarkTheme ? Color.FromRgb(220, 224, 232) : Color.FromRgb(40, 44, 52));
+        }
+
+        private void FitWindowToContent()
+        {
+            ClearValue(WidthProperty);
+            ClearValue(HeightProperty);
+            SizeToContent = SizeToContent.Manual;
+            SizeToContent = SizeToContent.WidthAndHeight;
+            InvalidateMeasure();
+            UpdateLayout();
+        }
+
+        // 纯矢量居中品牌图标（11x11px），消除不同字体字形大小不一与居中偏移
+        private FrameworkElement CreateBrandVectorIcon(string poolName, Brush brandBrush)
+        {
+            const double iconSize = 11.0;
+            var canvas = new Canvas
+            {
+                Width = iconSize,
+                Height = iconSize,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            if (!string.IsNullOrWhiteSpace(poolName) && poolName.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                // Claude 标志性暖橙放射星芒（8 瓣精致圆头射线）
+                double c = iconSize * 0.5;
+                double rOut = 4.9;
+                for (int k = 0; k < 4; k++)
+                {
+                    double ang = k * Math.PI / 4.0;
+                    double dx = Math.Cos(ang) * rOut;
+                    double dy = Math.Sin(ang) * rOut;
+                    var line = new Line
+                    {
+                        X1 = c - dx,
+                        Y1 = c - dy,
+                        X2 = c + dx,
+                        Y2 = c + dy,
+                        Stroke = brandBrush,
+                        StrokeThickness = 1.45,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round
+                    };
+                    canvas.Children.Add(line);
+                }
+                return canvas;
+            }
+
+            if (!string.IsNullOrWhiteSpace(poolName) && poolName.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                // Codex 极简圆角菱形徽标
+                var geom = Geometry.Parse("M 5.5,0.8 L 10.2,5.5 L 5.5,10.2 L 0.8,5.5 Z");
+                var path = new System.Windows.Shapes.Path
+                {
+                    Data = geom,
+                    Stroke = brandBrush,
+                    StrokeThickness = 1.45,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    Fill = Brushes.Transparent
+                };
+                var dot = new Ellipse
+                {
+                    Width = 3.0,
+                    Height = 3.0,
+                    Fill = brandBrush
+                };
+                Canvas.SetLeft(dot, 4.0);
+                Canvas.SetTop(dot, 4.0);
+                canvas.Children.Add(path);
+                canvas.Children.Add(dot);
+                return canvas;
+            }
+
+            // Gemini / Spark 标志性饱满四芒星矢量轮廓
+            var starGeom = Geometry.Parse("M 5.5,0.4 C 5.8,3.6 7.4,5.2 10.6,5.5 C 7.4,5.8 5.8,7.4 5.5,10.6 C 5.2,7.4 3.6,5.8 0.4,5.5 C 3.6,5.2 5.2,3.6 5.5,0.4 Z");
+            var starPath = new System.Windows.Shapes.Path
+            {
+                Data = starGeom,
+                Fill = brandBrush
+            };
+            canvas.Children.Add(starPath);
+            return canvas;
+        }
+
+        private FrameworkElement CreateIconRingBadge(string poolName, int percent, Color accentColor, Color trackColor, string tooltipText)
+        {
+            const double size = 22.0;
+            const double stroke = 2.0;
+            // WPF Ellipse 的 Stroke 向内绘制，外径 = size 时中心线半径正好 = (size - stroke) / 2，与 ArcSegment 完全重合
+            double radius = (size - stroke) / 2.0;
+            double cx = size / 2.0;
+            double cy = size / 2.0;
+
+            var grid = new Grid
+            {
+                Width = size,
+                Height = size,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                ToolTip = tooltipText
+            };
+
+            var canvas = new Canvas
+            {
+                Width = size,
+                Height = size
+            };
+
+            var track = new Ellipse
+            {
+                Width = size,
+                Height = size,
+                Stroke = new SolidColorBrush(trackColor),
+                StrokeThickness = stroke
+            };
+            Canvas.SetLeft(track, 0);
+            Canvas.SetTop(track, 0);
+            canvas.Children.Add(track);
+
+            int clamped = Math.Max(0, Math.Min(100, percent));
+            if (clamped >= 100)
+            {
+                var full = new Ellipse
+                {
+                    Width = size,
+                    Height = size,
+                    Stroke = new SolidColorBrush(accentColor),
+                    StrokeThickness = stroke
+                };
+                if (_isDarkTheme && IsMechanicalStyle())
+                {
+                    full.Effect = new DropShadowEffect { Color = accentColor, BlurRadius = 4.5, ShadowDepth = 0, Opacity = 0.5 };
+                }
+                Canvas.SetLeft(full, 0);
+                Canvas.SetTop(full, 0);
+                canvas.Children.Add(full);
+            }
+            else if (clamped > 0)
+            {
+                double sweepDeg = 360.0 * clamped / 100.0;
+                double startRad = -Math.PI / 2.0;
+                double endRad = startRad + sweepDeg * Math.PI / 180.0;
+
+                Point startPt = new Point(cx + radius * Math.Cos(startRad), cy + radius * Math.Sin(startRad));
+                Point endPt = new Point(cx + radius * Math.Cos(endRad), cy + radius * Math.Sin(endRad));
+                bool isLargeArc = sweepDeg > 180.0;
+
+                var arcSeg = new ArcSegment(endPt, new Size(radius, radius), 0, isLargeArc, SweepDirection.Clockwise, true);
+                var figure = new PathFigure(startPt, new PathSegment[] { arcSeg }, false);
+                var geom = new PathGeometry(new PathFigure[] { figure });
+
+                var arcPath = new System.Windows.Shapes.Path
+                {
+                    Data = geom,
+                    Stroke = new SolidColorBrush(accentColor),
+                    StrokeThickness = stroke,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                };
+                if (_isDarkTheme && IsMechanicalStyle())
+                {
+                    arcPath.Effect = new DropShadowEffect { Color = accentColor, BlurRadius = 4.5, ShadowDepth = 0, Opacity = 0.5 };
+                }
+                canvas.Children.Add(arcPath);
+            }
+
+            grid.Children.Add(canvas);
+            grid.Children.Add(CreateBrandVectorIcon(poolName, GetPoolBrandBrush(poolName)));
+            return grid;
         }
 
         // 方案 B：精密机械刻度（Teenage Engineering / Braun 8 格微型 LED 能量柱）
@@ -3072,6 +3721,11 @@ namespace AntigravityQuotaCapsule
                     continue;
                 }
 
+                bool compactMech = (_displayDensity == DisplayDensity.Compact) && !_isVerticalLayout;
+                int segCountH = compactMech ? 4 : totalSegs;
+                int litSegsH = clamped == 0 ? 0 : Math.Max(1, (int)Math.Round(clamped / 100.0 * segCountH));
+                string dispNameH = compactMech && poolName.Length > 1 ? poolName.Substring(0, 1) : poolName;
+
                 var itemPanel = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
@@ -3080,26 +3734,26 @@ namespace AntigravityQuotaCapsule
 
                 itemPanel.Children.Add(new TextBlock
                 {
-                    Text = poolName,
+                    Text = dispNameH,
                     FontFamily = UiFont,
                     FontSize = 10.2,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = labelBrush,
-                    Margin = new Thickness(0, 0, 7, 0),
+                    Margin = new Thickness(0, 0, compactMech ? 5 : 7, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 });
 
-                // 8 格分段式微型 LED 能量柱（2.5 x 10px，亮格带温润微光）
+                // 8 格分段式微型 LED 能量柱（窄屏紧凑态缩为 4 格精炼灯珠）
                 var segStrip = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
-                    Margin = new Thickness(0, 0, 7, 0),
+                    Margin = new Thickness(0, 0, compactMech ? 5 : 7, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 };
 
-                for (int s = 0; s < totalSegs; s++)
+                for (int s = 0; s < segCountH; s++)
                 {
-                    bool lit = s < litSegs;
+                    bool lit = s < litSegsH;
                     var seg = new Border
                     {
                         Width = 2.6,
@@ -3135,7 +3789,7 @@ namespace AntigravityQuotaCapsule
                 Typography.SetNumeralAlignment(pctText, FontNumeralAlignment.Tabular);
                 itemPanel.Children.Add(pctText);
 
-                if (!string.IsNullOrWhiteSpace(pool.SecondaryNote))
+                if (!compactMech && !string.IsNullOrWhiteSpace(pool.SecondaryNote))
                 {
                     var noteText = new TextBlock
                     {
@@ -3174,6 +3828,9 @@ namespace AntigravityQuotaCapsule
                 if (switched)
                 {
                     _activeClient = detected;
+                    _hasAutoDodgeTarget = false;
+                    _hasAutoDodgeTargetY = false;
+                    _needsSolidBackdrop = false;
                     bool shouldVert = IsSavedVerticalLayout(detected);
                     if (shouldVert != _isVerticalLayout)
                     {
@@ -3199,14 +3856,9 @@ namespace AntigravityQuotaCapsule
                     _hasLastTargetRect = true;
                     PositionRelativeToRect(rect, detected);
 
-                    // 实时采样目标窗口顶栏真实亮度，防止 Windows 浅色主题下在深色客户端里黑字隐身
-                    bool? sampledDark = NativeMethods.SampleWindowHeaderIsDark(rect);
-                    if (!isMenuOpen && sampledDark.HasValue && sampledDark.Value != _isDarkTheme)
+                    if (!isMenuOpen)
                     {
-                        _isDarkTheme = sampledDark.Value;
-                        ApplyTheme();
-                        BuildContextMenu();
-                        RenderPools(force: true);
+                        EvaluateHeaderSmartLayout(rect, detected);
                     }
                 }
 
@@ -3256,12 +3908,16 @@ namespace AntigravityQuotaCapsule
             double rightDip = rectPx.Right / dpiScale;
             double topDip = rectPx.Top / dpiScale;
 
-            double offsetRight = client == HostClient.Codex
-                ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromRight : 160)
-                : _prefs.OffsetFromRight;
-            double offsetTop = client == HostClient.Codex
-                ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromTop : 6)
-                : _prefs.OffsetFromTop;
+            double offsetRight = _hasAutoDodgeTarget
+                ? _autoDodgeOffsetFromRight
+                : (client == HostClient.Codex
+                    ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromRight : 160)
+                    : _prefs.OffsetFromRight);
+            double offsetTop = _hasAutoDodgeTargetY
+                ? _autoDodgeOffsetFromTop
+                : (client == HostClient.Codex
+                    ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromTop : 6)
+                    : _prefs.OffsetFromTop);
 
             double w = ActualWidth > 0 ? ActualWidth : 190;
             double h = ActualHeight > 0 ? ActualHeight : 38;
@@ -3276,6 +3932,902 @@ namespace AntigravityQuotaCapsule
 
             if (Math.Abs(Left - targetLeft) > 0.5) Left = targetLeft;
             if (Math.Abs(Top - targetTop) > 0.5) Top = targetTop;
+        }
+
+        // 顶栏自适应引擎：窄屏自动瘦身 + 顶栏纯色空白扫描自动避让 + 无空位时自动启用同色防重影底板
+        private void EvaluateHeaderSmartLayout(NativeMethods.RECT rectPx, HostClient client)
+        {
+            int widthPx = rectPx.Right - rectPx.Left;
+            if (widthPx < 260) return;
+
+            DateTime now = DateTime.UtcNow;
+            bool widthChanged = Math.Abs(widthPx - _lastScannedHostWidthPx) >= 8;
+            if (!widthChanged && (now - _lastHeaderScanUtc).TotalMilliseconds < 1400)
+            {
+                return;
+            }
+            _lastHeaderScanUtc = now;
+            if (widthChanged) _consecutiveDodges = 0;
+            _lastScannedHostWidthPx = widthPx;
+
+            double dpi = GetDpiScale();
+            double hostWidthDip = widthPx / dpi;
+            double leftDip = rectPx.Left / dpi;
+            double rightDip = rectPx.Right / dpi;
+            double topDip = rectPx.Top / dpi;
+
+            // 1. 三档空间密度自适应（Full 完整 -> Compact 紧凑 -> Micro 极微圆环，带滞回区防临界闪烁）
+            DisplayDensity wantDensity = _displayDensity;
+            if (_prefs.ForceMicroMode)
+            {
+                wantDensity = DisplayDensity.Micro;
+            }
+            else if (_isVerticalLayout)
+            {
+                // 竖屏模式下：窗口极窄（< 640px）自动缩为极微竖排圆环，否则恢复完整竖排
+                if (_displayDensity != DisplayDensity.Micro && hostWidthDip < 640.0)
+                    wantDensity = DisplayDensity.Micro;
+                else if (_displayDensity == DisplayDensity.Micro && hostWidthDip >= 700.0)
+                    wantDensity = DisplayDensity.Full;
+                else if (_displayDensity == DisplayDensity.Compact)
+                    wantDensity = DisplayDensity.Full;
+            }
+            else
+            {
+                if (hostWidthDip < 780.0)
+                {
+                    wantDensity = DisplayDensity.Micro;
+                }
+                else if (hostWidthDip < 1020.0)
+                {
+                    if (_displayDensity == DisplayDensity.Micro)
+                    {
+                        if (hostWidthDip >= 840.0) wantDensity = DisplayDensity.Compact;
+                    }
+                    else
+                    {
+                        wantDensity = DisplayDensity.Compact;
+                    }
+                }
+                else if (hostWidthDip >= 1090.0)
+                {
+                    wantDensity = DisplayDensity.Full;
+                }
+            }
+
+            if (wantDensity != _displayDensity)
+            {
+                SetDisplayDensity(wantDensity, animate: true);
+                PositionRelativeToRect(rectPx, client);
+            }
+
+            // 刚手动拖放后的 0.25 秒等待吸附落稳，随后立刻自动检测并避让重叠区
+            if ((now - _lastManualDragUtc).TotalSeconds < 0.25)
+            {
+                return;
+            }
+
+            double capW = ActualWidth > 20 ? ActualWidth : (_isVerticalLayout ? 108.0 : 180.0);
+            double capH = ActualHeight > 20 ? ActualHeight : (_isVerticalLayout ? 86.0 : 38.0);
+            double relTopDip = Top - topDip;
+            double bottomDip = rectPx.Bottom / dpi;
+            double relBottomGapDip = bottomDip - (Top + capH);
+
+            bool isAtTopEdge = relTopDip <= 32.0;
+            bool isAtBottomEdge = relBottomGapDip <= 40.0;
+
+            // 竖屏模式且紧贴左右侧边时：走垂直上下避让；若拖在窗口中间自由位置，走全向 2D 四向避让
+            bool isAtSideEdge = (Left - leftDip <= 32.0) || (rightDip - (Left + capW) <= 32.0);
+            if (_isVerticalLayout && isAtSideEdge)
+            {
+                EvaluateVerticalSmartLayout(rectPx, client, now, dpi);
+                return;
+            }
+
+            // 自由悬停在窗口内部任意位置（既不在顶/底栏，也不在左右贴边）：启用上下左右全向 2D 自动避让
+            if (!isAtTopEdge && !isAtBottomEdge)
+            {
+                EvaluateFreeArea2DSmartLayout(rectPx, client, now, dpi);
+                return;
+            }
+
+            // 顶栏或底栏横向停靠：以胶囊自身真实的屏幕垂直位置扫描整行（规避最大化窗口 rectPx.Top == -8 的偏移）
+            int bandTopPx = (int)Math.Round((Top + 7.0) * dpi);
+            NativeMethods.HeaderScanResult scan = NativeMethods.ScanHeaderBar(rectPx, bandTopPx, 20, 4);
+            if (scan == null) return;
+
+            _sampledHeaderBgColor = scan.BgColor;
+            if (scan.IsDark != _isDarkTheme)
+            {
+                _isDarkTheme = scan.IsDark;
+                ApplyTheme();
+                BuildContextMenu();
+                RenderPools(force: true);
+            }
+
+            int capWPx = (int)Math.Ceiling(capW * dpi);
+            int safeLeftPx = isAtTopEdge ? (int)(110.0 * dpi) : (int)(20.0 * dpi);
+            int safeRightPx = widthPx - (isAtTopEdge ? (int)(165.0 * dpi) : (int)(20.0 * dpi));
+            if (safeRightPx - safeLeftPx < capWPx + 12)
+            {
+                if (!_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = true;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                return;
+            }
+
+            double prefOffsetRight = client == HostClient.Codex
+                ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromRight : 160)
+                : _prefs.OffsetFromRight;
+            double prefLeftDip = rightDip - capW - prefOffsetRight;
+            int prefLeftRelPx = (int)Math.Round((prefLeftDip - leftDip) * dpi);
+            int curLeftRelPx = (int)Math.Round((Left - leftDip) * dpi);
+            int curRightRelPx = curLeftRelPx + capWPx;
+
+            // 3. 若当前正处于临时避让状态，仅当冷却期已过且用户原始偏好位置完全清空（留足余量）时，优雅滑回原位
+            bool dodgeCooldownReady = (now - _lastAutoDodgeUtc).TotalSeconds >= 2.2;
+            if (_hasAutoDodgeTarget &&
+                dodgeCooldownReady &&
+                prefLeftRelPx >= safeLeftPx &&
+                prefLeftRelPx + capWPx <= safeRightPx &&
+                (prefLeftRelPx + capWPx < curLeftRelPx - 12 || prefLeftRelPx > curRightRelPx + 12) &&
+                IsHeaderRangeClean(scan, prefLeftRelPx - (int)(10 * dpi), prefLeftRelPx + capWPx + (int)(10 * dpi)))
+            {
+                _hasAutoDodgeTarget = false;
+                _lastAutoDodgeUtc = now;
+                if (_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = false;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                double targetLeftDip = Math.Max(leftDip + 4, Math.Min(rightDip - capW - 4, prefLeftDip));
+                StartHorizontalDodgeAnimation(Left, targetLeftDip, Top);
+                return;
+            }
+
+            // 4. 检测胶囊左右外侧是否被顶栏标签页/图标侵入（与胶囊自身保持 5px 绝缘缝，防止擦到自身投影/抗锯齿）
+            bool outOfSafeBounds = curLeftRelPx < safeLeftPx - 12 || curRightRelPx > safeRightPx + 12;
+            bool leftIntruded = !IsHeaderRangeClean(scan, curLeftRelPx - (int)(20 * dpi), curLeftRelPx - (int)(5 * dpi));
+            bool rightIntruded = !IsHeaderRangeClean(scan, curRightRelPx + (int)(5 * dpi), curRightRelPx + (int)(20 * dpi));
+            bool hasCollision = outOfSafeBounds || leftIntruded || rightIntruded;
+
+            if (!hasCollision)
+            {
+                _consecutiveDodges = 0;
+                if (_needsSolidBackdrop && (now - _lastBackdropChangeUtc).TotalSeconds >= 2.0)
+                {
+                    _needsSolidBackdrop = false;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                return;
+            }
+
+            if (!dodgeCooldownReady)
+            {
+                return;
+            }
+
+            // 熔断保护：最多连续自动滑移 2 次，若仍处密集区则立刻停稳并开启同色防重影底板，绝不反复乱窜
+            if (_consecutiveDodges >= 2)
+            {
+                if (!_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = true;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                return;
+            }
+
+            // 5A. 在可移动的连续纯色空白范围内，随机挑选一个安全落点丝滑退让
+            int leftFreePx = MeasureContiguousFreeLeft(scan, curLeftRelPx - (int)(2 * dpi), safeLeftPx);
+            int rightFreePx = MeasureContiguousFreeRight(scan, curRightRelPx + (int)(2 * dpi), safeRightPx);
+            int minSlidePx = (int)(24 * dpi);
+            int padPx = (int)(12 * dpi);
+
+            var slideCandidates = new List<double>();
+            if (leftFreePx >= minSlidePx && (rightIntruded || curRightRelPx > safeRightPx || !leftIntruded))
+            {
+                int maxShift = Math.Max(0, leftFreePx - padPx);
+                int minShift = Math.Min(maxShift, (int)(28 * dpi));
+                if (maxShift >= (int)(16 * dpi))
+                {
+                    int shift = minShift < maxShift ? _dodgeRng.Next(minShift, maxShift + 1) : maxShift;
+                    double candLeft = Math.Max(leftDip + safeLeftPx / dpi, Left - shift / dpi);
+                    if (Math.Abs(candLeft - Left) >= 14.0) slideCandidates.Add(candLeft);
+                }
+            }
+            if (rightFreePx >= minSlidePx && (leftIntruded || curLeftRelPx < safeLeftPx || !rightIntruded))
+            {
+                int maxShift = Math.Max(0, rightFreePx - padPx);
+                int minShift = Math.Min(maxShift, (int)(28 * dpi));
+                if (maxShift >= (int)(16 * dpi))
+                {
+                    int shift = minShift < maxShift ? _dodgeRng.Next(minShift, maxShift + 1) : maxShift;
+                    double candLeft = Math.Min(leftDip + (safeRightPx - capWPx) / dpi, Left + shift / dpi);
+                    if (Math.Abs(candLeft - Left) >= 14.0) slideCandidates.Add(candLeft);
+                }
+            }
+
+            if (slideCandidates.Count > 0)
+            {
+                double targetLeftDip = slideCandidates[_dodgeRng.Next(slideCandidates.Count)];
+                _hasAutoDodgeTarget = true;
+                _autoDodgeOffsetFromRight = Math.Round(rightDip - capW - targetLeftDip, 1);
+                _lastAutoDodgeUtc = now;
+                _consecutiveDodges++;
+                if (_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = false;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                StartHorizontalDodgeAnimation(Left, targetLeftDip, Top);
+                return;
+            }
+
+            // 5B. 全局搜索整行所有合法纯色大空白段，随机挑选一段并在其中随机落脚
+            int minGapPx = capWPx + (int)(16 * dpi);
+            var validGaps = new List<Tuple<int, int>>();
+
+            int startCol = Math.Max(0, safeLeftPx / scan.ColStepPx);
+            int endCol = Math.Min(scan.OccupiedCols.Length - 1, safeRightPx / scan.ColStepPx);
+            int runStart = -1;
+
+            for (int c = startCol; c <= endCol + 1; c++)
+            {
+                bool isFree = c <= endCol && !scan.OccupiedCols[c];
+                if (isFree)
+                {
+                    if (runStart < 0) runStart = c;
+                }
+                else if (runStart >= 0)
+                {
+                    int gStart = runStart * scan.ColStepPx;
+                    int gEnd = c * scan.ColStepPx;
+                    if (gEnd - gStart >= minGapPx)
+                    {
+                        validGaps.Add(Tuple.Create(gStart, gEnd));
+                    }
+                    runStart = -1;
+                }
+            }
+
+            if (validGaps.Count > 0)
+            {
+                var chosen = validGaps[_dodgeRng.Next(validGaps.Count)];
+                int minRel = chosen.Item1 + (int)(10 * dpi);
+                int maxRel = Math.Max(minRel, chosen.Item2 - capWPx - (int)(10 * dpi));
+                int targetRelPx = minRel < maxRel ? _dodgeRng.Next(minRel, maxRel + 1) : minRel;
+                double targetLeftDip = leftDip + targetRelPx / dpi;
+                if (Math.Abs(targetLeftDip - Left) >= 16.0)
+                {
+                    _hasAutoDodgeTarget = true;
+                    _autoDodgeOffsetFromRight = Math.Round(rightDip - capW - targetLeftDip, 1);
+                    _lastAutoDodgeUtc = now;
+                    _consecutiveDodges++;
+                    if (_needsSolidBackdrop)
+                    {
+                        _needsSolidBackdrop = false;
+                        _lastBackdropChangeUtc = now;
+                        ApplyTheme();
+                    }
+                    StartHorizontalDodgeAnimation(Left, targetLeftDip, Top);
+                }
+            }
+            else
+            {
+                if (!_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = true;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+            }
+        }
+
+        private static int MeasureContiguousFreeLeft(NativeMethods.HeaderScanResult scan, int fromPx, int minPx)
+        {
+            if (scan == null || scan.OccupiedCols == null || fromPx <= minPx) return 0;
+            int cStart = Math.Min(scan.OccupiedCols.Length - 1, fromPx / scan.ColStepPx);
+            int cMin = Math.Max(0, minPx / scan.ColStepPx);
+            int freeCols = 0;
+            for (int c = cStart; c >= cMin; c--)
+            {
+                if (scan.OccupiedCols[c]) break;
+                freeCols++;
+            }
+            return freeCols * scan.ColStepPx;
+        }
+
+        private static int MeasureContiguousFreeRight(NativeMethods.HeaderScanResult scan, int fromPx, int maxPx)
+        {
+            if (scan == null || scan.OccupiedCols == null || fromPx >= maxPx) return 0;
+            int cStart = Math.Max(0, fromPx / scan.ColStepPx);
+            int cMax = Math.Min(scan.OccupiedCols.Length - 1, maxPx / scan.ColStepPx);
+            int freeCols = 0;
+            for (int c = cStart; c <= cMax; c++)
+            {
+                if (scan.OccupiedCols[c]) break;
+                freeCols++;
+            }
+            return freeCols * scan.ColStepPx;
+        }
+
+        private static bool IsHeaderRangeClean(NativeMethods.HeaderScanResult scan, int startPx, int endPx)
+        {
+            if (scan == null || scan.OccupiedCols == null || endPx <= startPx) return true;
+            int c0 = Math.Max(0, startPx / scan.ColStepPx);
+            int c1 = Math.Min(scan.OccupiedCols.Length - 1, endPx / scan.ColStepPx);
+            for (int c = c0; c <= c1; c++)
+            {
+                // 任意 1 列命中即判非空，确保 2px 宽的 ⋮ 三点图标也能 100% 精准识别
+                if (scan.OccupiedCols[c]) return false;
+            }
+            return true;
+        }
+
+        private static bool IsVerticalRangeClean(NativeMethods.VerticalScanResult scan, int startPx, int endPx)
+        {
+            if (scan == null || scan.OccupiedRows == null || endPx <= startPx) return true;
+            int r0 = Math.Max(0, startPx / scan.RowStepPx);
+            int r1 = Math.Min(scan.OccupiedRows.Length - 1, endPx / scan.RowStepPx);
+            for (int r = r0; r <= r1; r++)
+            {
+                if (scan.OccupiedRows[r]) return false;
+            }
+            return true;
+        }
+
+        private static int MeasureContiguousFreeUp(NativeMethods.VerticalScanResult scan, int fromPx, int minPx)
+        {
+            if (scan == null || scan.OccupiedRows == null || fromPx <= minPx) return 0;
+            int rStart = Math.Min(scan.OccupiedRows.Length - 1, fromPx / scan.RowStepPx);
+            int rMin = Math.Max(0, minPx / scan.RowStepPx);
+            int freeRows = 0;
+            for (int r = rStart; r >= rMin; r--)
+            {
+                if (scan.OccupiedRows[r]) break;
+                freeRows++;
+            }
+            return freeRows * scan.RowStepPx;
+        }
+
+        private static int MeasureContiguousFreeDown(NativeMethods.VerticalScanResult scan, int fromPx, int maxPx)
+        {
+            if (scan == null || scan.OccupiedRows == null || fromPx >= maxPx) return 0;
+            int rStart = Math.Max(0, fromPx / scan.RowStepPx);
+            int rMax = Math.Min(scan.OccupiedRows.Length - 1, maxPx / scan.RowStepPx);
+            int freeRows = 0;
+            for (int r = rStart; r <= rMax; r++)
+            {
+                if (scan.OccupiedRows[r]) break;
+                freeRows++;
+            }
+            return freeRows * scan.RowStepPx;
+        }
+
+        // 全窗口任意自由区域的 2D 四向自动避让引擎（上下左右全向探测，往最空旷一侧丝滑退让，四周均满则自动启用同色防重影底板）
+        private void EvaluateFreeArea2DSmartLayout(NativeMethods.RECT rectPx, HostClient client, DateTime now, double dpi)
+        {
+            int widthPx = rectPx.Right - rectPx.Left;
+            int heightPx = rectPx.Bottom - rectPx.Top;
+            double leftDip = rectPx.Left / dpi;
+            double rightDip = rectPx.Right / dpi;
+            double topDip = rectPx.Top / dpi;
+            double capW = ActualWidth > 20 ? ActualWidth : (_isVerticalLayout ? 108.0 : 180.0);
+            double capH = ActualHeight > 20 ? ActualHeight : (_isVerticalLayout ? 86.0 : 38.0);
+            int capWPx = (int)Math.Ceiling(capW * dpi);
+            int capHPx = (int)Math.Ceiling(capH * dpi);
+
+            int bandTopPx = (int)Math.Round((Top + 5.0) * dpi);
+            int bandHeightPx = Math.Max(20, capHPx - (int)(10 * dpi));
+            NativeMethods.HeaderScanResult hScan = NativeMethods.ScanHeaderBar(rectPx, bandTopPx, bandHeightPx, 4);
+            int stripLeftPx = (int)Math.Round((Left + 8.0) * dpi);
+            int stripWidthPx = Math.Max(24, (int)Math.Round((capW - 16.0) * dpi));
+            NativeMethods.VerticalScanResult vScan = NativeMethods.ScanVerticalStrip(rectPx, stripLeftPx, stripWidthPx, 4);
+
+            if (hScan != null)
+            {
+                _sampledHeaderBgColor = hScan.BgColor;
+                if (hScan.IsDark != _isDarkTheme)
+                {
+                    _isDarkTheme = hScan.IsDark;
+                    ApplyTheme();
+                    BuildContextMenu();
+                    RenderPools(force: true);
+                }
+            }
+            else if (vScan != null)
+            {
+                _sampledHeaderBgColor = vScan.BgColor;
+            }
+
+            int safeLeftPx = (int)(12.0 * dpi);
+            int safeRightPx = widthPx - (int)(12.0 * dpi);
+            int safeTopPx = (int)(36.0 * dpi);
+            int safeBottomPx = heightPx - (int)(16.0 * dpi);
+
+            int curLeftRelPx = (int)Math.Round((Left - leftDip) * dpi);
+            int curRightRelPx = curLeftRelPx + capWPx;
+            int curTopRelPx = (int)Math.Round((Top - topDip) * dpi);
+            int curBottomRelPx = curTopRelPx + capHPx;
+
+            bool leftIntruded = hScan != null && !IsHeaderRangeClean(hScan, curLeftRelPx - (int)(18 * dpi), curLeftRelPx - (int)(5 * dpi));
+            bool rightIntruded = hScan != null && !IsHeaderRangeClean(hScan, curRightRelPx + (int)(5 * dpi), curRightRelPx + (int)(18 * dpi));
+            bool topIntruded = vScan != null && !IsVerticalRangeClean(vScan, curTopRelPx - (int)(18 * dpi), curTopRelPx - (int)(5 * dpi));
+            bool bottomIntruded = vScan != null && !IsVerticalRangeClean(vScan, curBottomRelPx + (int)(5 * dpi), curBottomRelPx + (int)(18 * dpi));
+
+            bool hasCollision = leftIntruded || rightIntruded || topIntruded || bottomIntruded;
+            if (!hasCollision)
+            {
+                _consecutiveDodges = 0;
+                if (_needsSolidBackdrop && (now - _lastBackdropChangeUtc).TotalSeconds >= 2.0)
+                {
+                    _needsSolidBackdrop = false;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                return;
+            }
+
+            if ((now - _lastAutoDodgeUtc).TotalSeconds < 2.2) return;
+
+            // 熔断保护：自由文字区最多连续自动滑移 1 次，若落点周围依然有文字则立刻停稳并开启同色防重影底板，绝不反复乱窜
+            if (_consecutiveDodges >= 1)
+            {
+                if (!_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = true;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                return;
+            }
+
+            int leftFreePx = hScan != null ? MeasureContiguousFreeLeft(hScan, curLeftRelPx - (int)(2 * dpi), safeLeftPx) : 0;
+            int rightFreePx = hScan != null ? MeasureContiguousFreeRight(hScan, curRightRelPx + (int)(2 * dpi), safeRightPx) : 0;
+            int upFreePx = vScan != null ? MeasureContiguousFreeUp(vScan, curTopRelPx - (int)(2 * dpi), safeTopPx) : 0;
+            int downFreePx = vScan != null ? MeasureContiguousFreeDown(vScan, curBottomRelPx + (int)(2 * dpi), safeBottomPx) : 0;
+
+            int minSlidePx = (int)(26 * dpi);
+            int padPx = (int)(12 * dpi);
+
+            // 在上下左右所有有足够空白的方向里，随机挑一个方向并在其合法安全区间内随机选点退让
+            var dirCandidates = new List<Tuple<int, double>>(); // Item1: 1=Left,2=Right,3=Up,4=Down; Item2: targetCoordDip
+
+            if (leftFreePx >= minSlidePx)
+            {
+                int maxShift = Math.Max(0, leftFreePx - padPx);
+                int minShift = Math.Min(maxShift, (int)(28 * dpi));
+                if (maxShift >= (int)(16 * dpi))
+                {
+                    int shift = minShift < maxShift ? _dodgeRng.Next(minShift, maxShift + 1) : maxShift;
+                    double cand = Math.Max(leftDip + safeLeftPx / dpi, Left - shift / dpi);
+                    if (Math.Abs(cand - Left) >= 14.0) dirCandidates.Add(Tuple.Create(1, cand));
+                }
+            }
+            if (rightFreePx >= minSlidePx)
+            {
+                int maxShift = Math.Max(0, rightFreePx - padPx);
+                int minShift = Math.Min(maxShift, (int)(28 * dpi));
+                if (maxShift >= (int)(16 * dpi))
+                {
+                    int shift = minShift < maxShift ? _dodgeRng.Next(minShift, maxShift + 1) : maxShift;
+                    double cand = Math.Min(leftDip + (safeRightPx - capWPx) / dpi, Left + shift / dpi);
+                    if (Math.Abs(cand - Left) >= 14.0) dirCandidates.Add(Tuple.Create(2, cand));
+                }
+            }
+            if (upFreePx >= minSlidePx)
+            {
+                int maxShift = Math.Max(0, upFreePx - padPx);
+                int minShift = Math.Min(maxShift, (int)(28 * dpi));
+                if (maxShift >= (int)(16 * dpi))
+                {
+                    int shift = minShift < maxShift ? _dodgeRng.Next(minShift, maxShift + 1) : maxShift;
+                    double cand = Math.Max(topDip + safeTopPx / dpi, Top - shift / dpi);
+                    if (Math.Abs(cand - Top) >= 14.0) dirCandidates.Add(Tuple.Create(3, cand));
+                }
+            }
+            if (downFreePx >= minSlidePx)
+            {
+                int maxShift = Math.Max(0, downFreePx - padPx);
+                int minShift = Math.Min(maxShift, (int)(28 * dpi));
+                if (maxShift >= (int)(16 * dpi))
+                {
+                    int shift = minShift < maxShift ? _dodgeRng.Next(minShift, maxShift + 1) : maxShift;
+                    double cand = Math.Min(topDip + (safeBottomPx - capHPx) / dpi, Top + shift / dpi);
+                    if (Math.Abs(cand - Top) >= 14.0) dirCandidates.Add(Tuple.Create(4, cand));
+                }
+            }
+
+            if (dirCandidates.Count > 0)
+            {
+                var pick = dirCandidates[_dodgeRng.Next(dirCandidates.Count)];
+                _lastAutoDodgeUtc = now;
+                _consecutiveDodges++;
+                if (_needsSolidBackdrop) { _needsSolidBackdrop = false; _lastBackdropChangeUtc = now; ApplyTheme(); }
+                if (pick.Item1 == 1 || pick.Item1 == 2)
+                {
+                    _hasAutoDodgeTarget = true;
+                    _autoDodgeOffsetFromRight = Math.Round(rightDip - capW - pick.Item2, 1);
+                    StartHorizontalDodgeAnimation(Left, pick.Item2, Top);
+                }
+                else
+                {
+                    _hasAutoDodgeTargetY = true;
+                    _autoDodgeOffsetFromTop = Math.Round(pick.Item2 - topDip, 1);
+                    StartVerticalDodgeAnimation(Left, Top, pick.Item2);
+                }
+                return;
+            }
+
+            // 紧邻四向全被文字包围时：跨过文字收集整行与整列的所有完整纯色大空位，随机挑一个滑过去！
+            var jumpCandidates = new List<Tuple<int, double>>(); // Item1: 1=Horiz, 2=Vert; Item2: targetCoordDip
+
+            if (hScan != null)
+            {
+                int minGapW = capWPx + (int)(12 * dpi);
+                int cStart = Math.Max(0, safeLeftPx / hScan.ColStepPx);
+                int cEnd = Math.Min(hScan.OccupiedCols.Length - 1, safeRightPx / hScan.ColStepPx);
+                int runStart = -1;
+                for (int c = cStart; c <= cEnd + 1; c++)
+                {
+                    bool isFree = c <= cEnd && !hScan.OccupiedCols[c];
+                    if (isFree) { if (runStart < 0) runStart = c; }
+                    else if (runStart >= 0)
+                    {
+                        int gStart = runStart * hScan.ColStepPx;
+                        int gEnd = c * hScan.ColStepPx;
+                        if (gEnd - gStart >= minGapW)
+                        {
+                            int minRel = gStart + (int)(6 * dpi);
+                            int maxRel = Math.Max(minRel, gEnd - capWPx - (int)(6 * dpi));
+                            int chosenRel = minRel < maxRel ? _dodgeRng.Next(minRel, maxRel + 1) : minRel;
+                            double cand = leftDip + chosenRel / dpi;
+                            if (Math.Abs(cand - Left) >= 16.0) jumpCandidates.Add(Tuple.Create(1, cand));
+                        }
+                        runStart = -1;
+                    }
+                }
+            }
+
+            if (vScan != null)
+            {
+                int minGapH = capHPx + (int)(12 * dpi);
+                int rStart = Math.Max(0, safeTopPx / vScan.RowStepPx);
+                int rEnd = Math.Min(vScan.OccupiedRows.Length - 1, safeBottomPx / vScan.RowStepPx);
+                int runStart = -1;
+                for (int r = rStart; r <= rEnd + 1; r++)
+                {
+                    bool isFree = r <= rEnd && !vScan.OccupiedRows[r];
+                    if (isFree) { if (runStart < 0) runStart = r; }
+                    else if (runStart >= 0)
+                    {
+                        int gStart = runStart * vScan.RowStepPx;
+                        int gEnd = r * vScan.RowStepPx;
+                        if (gEnd - gStart >= minGapH)
+                        {
+                            int minRel = gStart + (int)(6 * dpi);
+                            int maxRel = Math.Max(minRel, gEnd - capHPx - (int)(6 * dpi));
+                            int chosenRel = minRel < maxRel ? _dodgeRng.Next(minRel, maxRel + 1) : minRel;
+                            double cand = topDip + chosenRel / dpi;
+                            if (Math.Abs(cand - Top) >= 16.0) jumpCandidates.Add(Tuple.Create(2, cand));
+                        }
+                        runStart = -1;
+                    }
+                }
+            }
+
+            if (jumpCandidates.Count > 0)
+            {
+                var pick = jumpCandidates[_dodgeRng.Next(jumpCandidates.Count)];
+                _lastAutoDodgeUtc = now;
+                _consecutiveDodges++;
+                if (_needsSolidBackdrop) { _needsSolidBackdrop = false; _lastBackdropChangeUtc = now; ApplyTheme(); }
+                if (pick.Item1 == 1)
+                {
+                    _hasAutoDodgeTarget = true;
+                    _autoDodgeOffsetFromRight = Math.Round(rightDip - capW - pick.Item2, 1);
+                    StartHorizontalDodgeAnimation(Left, pick.Item2, Top);
+                }
+                else
+                {
+                    _hasAutoDodgeTargetY = true;
+                    _autoDodgeOffsetFromTop = Math.Round(pick.Item2 - topDip, 1);
+                    StartVerticalDodgeAnimation(Left, Top, pick.Item2);
+                }
+                return;
+            }
+
+            // 整行与整列均无完整空白区可跳：稳定开启同色防重影底板
+            if (!_needsSolidBackdrop)
+            {
+                _needsSolidBackdrop = true;
+                _lastBackdropChangeUtc = now;
+                ApplyTheme();
+            }
+        }
+
+        // 竖屏模式垂直自动避让引擎：上下边缘探测 + 连续空白一步丝滑退让 + 全局寻空 + 满栏同色防重影底板
+        private void EvaluateVerticalSmartLayout(NativeMethods.RECT rectPx, HostClient client, DateTime now, double dpi)
+        {
+            if ((now - _lastManualDragUtc).TotalSeconds < 0.25) return;
+
+            int heightPx = rectPx.Bottom - rectPx.Top;
+            double topDip = rectPx.Top / dpi;
+            double bottomDip = rectPx.Bottom / dpi;
+            double capW = ActualWidth > 20 ? ActualWidth : 108.0;
+            double capH = ActualHeight > 20 ? ActualHeight : 86.0;
+
+            int stripLeftPx = (int)Math.Round((Left + 8.0) * dpi);
+            int stripWidthPx = Math.Max(24, (int)Math.Round((capW - 16.0) * dpi));
+            NativeMethods.VerticalScanResult scan = NativeMethods.ScanVerticalStrip(rectPx, stripLeftPx, stripWidthPx, 4);
+            if (scan == null) return;
+
+            _sampledHeaderBgColor = scan.BgColor;
+            if (scan.IsDark != _isDarkTheme)
+            {
+                _isDarkTheme = scan.IsDark;
+                ApplyTheme();
+                BuildContextMenu();
+                RenderPools(force: true);
+            }
+
+            int capHPx = (int)Math.Ceiling(capH * dpi);
+            int safeTopPx = (int)(44.0 * dpi);
+            int safeBottomPx = heightPx - (int)(48.0 * dpi);
+            if (safeBottomPx - safeTopPx < capHPx + 12)
+            {
+                if (!_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = true;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                return;
+            }
+
+            double prefOffsetTop = client == HostClient.Codex
+                ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromTop : 6)
+                : _prefs.OffsetFromTop;
+            int prefTopRelPx = (int)Math.Round(prefOffsetTop * dpi);
+            int curTopRelPx = (int)Math.Round((Top - topDip) * dpi);
+            int curBottomRelPx = curTopRelPx + capHPx;
+
+            bool dodgeCooldownReady = (now - _lastAutoDodgeUtc).TotalSeconds >= 2.2;
+            if (_hasAutoDodgeTargetY &&
+                dodgeCooldownReady &&
+                prefTopRelPx >= safeTopPx &&
+                prefTopRelPx + capHPx <= safeBottomPx &&
+                (prefTopRelPx + capHPx < curTopRelPx - 12 || prefTopRelPx > curBottomRelPx + 12) &&
+                IsVerticalRangeClean(scan, prefTopRelPx - (int)(10 * dpi), prefTopRelPx + capHPx + (int)(10 * dpi)))
+            {
+                _hasAutoDodgeTargetY = false;
+                _lastAutoDodgeUtc = now;
+                if (_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = false;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                double targetTopDip = Math.Max(topDip + 4, Math.Min(bottomDip - capH - 4, topDip + prefOffsetTop));
+                StartVerticalDodgeAnimation(Left, Top, targetTopDip);
+                return;
+            }
+
+            bool outOfSafeBounds = curTopRelPx < safeTopPx - 10 || curBottomRelPx > safeBottomPx + 10;
+            bool topIntruded = !IsVerticalRangeClean(scan, curTopRelPx - (int)(18 * dpi), curTopRelPx - (int)(5 * dpi));
+            bool bottomIntruded = !IsVerticalRangeClean(scan, curBottomRelPx + (int)(5 * dpi), curBottomRelPx + (int)(18 * dpi));
+            bool hasCollision = outOfSafeBounds || topIntruded || bottomIntruded;
+
+            if (!hasCollision)
+            {
+                _consecutiveDodges = 0;
+                if (_needsSolidBackdrop && (now - _lastBackdropChangeUtc).TotalSeconds >= 2.0)
+                {
+                    _needsSolidBackdrop = false;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                return;
+            }
+
+            if (!dodgeCooldownReady) return;
+
+            if (_consecutiveDodges >= 2)
+            {
+                if (!_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = true;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                return;
+            }
+
+            int upFreePx = MeasureContiguousFreeUp(scan, curTopRelPx - (int)(2 * dpi), safeTopPx);
+            int downFreePx = MeasureContiguousFreeDown(scan, curBottomRelPx + (int)(2 * dpi), safeBottomPx);
+            int minSlidePx = (int)(24 * dpi);
+            int padPx = (int)(12 * dpi);
+
+            var vertSlides = new List<double>();
+            if (upFreePx >= minSlidePx && (bottomIntruded || curBottomRelPx > safeBottomPx || !topIntruded))
+            {
+                int maxShift = Math.Max(0, upFreePx - padPx);
+                int minShift = Math.Min(maxShift, (int)(28 * dpi));
+                if (maxShift >= (int)(16 * dpi))
+                {
+                    int shift = minShift < maxShift ? _dodgeRng.Next(minShift, maxShift + 1) : maxShift;
+                    double cand = Math.Max(topDip + safeTopPx / dpi, Top - shift / dpi);
+                    if (Math.Abs(cand - Top) >= 14.0) vertSlides.Add(cand);
+                }
+            }
+            if (downFreePx >= minSlidePx && (topIntruded || curTopRelPx < safeTopPx || !bottomIntruded))
+            {
+                int maxShift = Math.Max(0, downFreePx - padPx);
+                int minShift = Math.Min(maxShift, (int)(28 * dpi));
+                if (maxShift >= (int)(16 * dpi))
+                {
+                    int shift = minShift < maxShift ? _dodgeRng.Next(minShift, maxShift + 1) : maxShift;
+                    double cand = Math.Min(topDip + (safeBottomPx - capHPx) / dpi, Top + shift / dpi);
+                    if (Math.Abs(cand - Top) >= 14.0) vertSlides.Add(cand);
+                }
+            }
+
+            if (vertSlides.Count > 0)
+            {
+                double targetTopDip = vertSlides[_dodgeRng.Next(vertSlides.Count)];
+                _hasAutoDodgeTargetY = true;
+                _autoDodgeOffsetFromTop = Math.Round(targetTopDip - topDip, 1);
+                _lastAutoDodgeUtc = now;
+                _consecutiveDodges++;
+                if (_needsSolidBackdrop)
+                {
+                    _needsSolidBackdrop = false;
+                    _lastBackdropChangeUtc = now;
+                    ApplyTheme();
+                }
+                StartVerticalDodgeAnimation(Left, Top, targetTopDip);
+                return;
+            }
+
+            // 全局扫描整条侧边列收集所有完整纯色大空位，随机选一个落脚
+            int minGapPx = capHPx + (int)(16 * dpi);
+            var validVertGaps = new List<Tuple<int, int>>();
+
+            int startRow = Math.Max(0, safeTopPx / scan.RowStepPx);
+            int endRow = Math.Min(scan.OccupiedRows.Length - 1, safeBottomPx / scan.RowStepPx);
+            int runStart = -1;
+
+            for (int r = startRow; r <= endRow + 1; r++)
+            {
+                bool isFree = r <= endRow && !scan.OccupiedRows[r];
+                if (isFree)
+                {
+                    if (runStart < 0) runStart = r;
+                }
+                else if (runStart >= 0)
+                {
+                    int gStart = runStart * scan.RowStepPx;
+                    int gEnd = r * scan.RowStepPx;
+                    if (gEnd - gStart >= minGapPx)
+                    {
+                        validVertGaps.Add(Tuple.Create(gStart, gEnd));
+                    }
+                    runStart = -1;
+                }
+            }
+
+            if (validVertGaps.Count > 0)
+            {
+                var chosen = validVertGaps[_dodgeRng.Next(validVertGaps.Count)];
+                int minRel = chosen.Item1 + (int)(10 * dpi);
+                int maxRel = Math.Max(minRel, chosen.Item2 - capHPx - (int)(10 * dpi));
+                int targetRelPx = minRel < maxRel ? _dodgeRng.Next(minRel, maxRel + 1) : minRel;
+                double targetTopDip = topDip + targetRelPx / dpi;
+                if (Math.Abs(targetTopDip - Top) >= 16.0)
+                {
+                    _hasAutoDodgeTargetY = true;
+                    _autoDodgeOffsetFromTop = Math.Round(targetTopDip - topDip, 1);
+                    _lastAutoDodgeUtc = now;
+                    _consecutiveDodges++;
+                    if (_needsSolidBackdrop)
+                    {
+                        _needsSolidBackdrop = false;
+                        _lastBackdropChangeUtc = now;
+                        ApplyTheme();
+                    }
+                    StartVerticalDodgeAnimation(Left, Top, targetTopDip);
+                }
+            }
+            else if (!_needsSolidBackdrop)
+            {
+                _needsSolidBackdrop = true;
+                _lastBackdropChangeUtc = now;
+                ApplyTheme();
+            }
+        }
+
+        private void StartVerticalDodgeAnimation(double fixedLeft, double fromTop, double toTop)
+        {
+            StopSnapAnimation();
+            _isSnapAnimating = true;
+
+            double posY = fromTop;
+            double velY = 0.0;
+            const double stiffness = 340.0;
+            const double damping = 26.0;
+            var sw = Stopwatch.StartNew();
+            double lastSec = 0.0;
+
+            _snapAnimTimer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(10)
+            };
+            _snapAnimTimer.Tick += (s, e) =>
+            {
+                double nowSec = sw.Elapsed.TotalSeconds;
+                double dt = Math.Min(0.032, Math.Max(0.004, nowSec - lastSec));
+                lastSec = nowSec;
+
+                double ay = (toTop - posY) * stiffness - velY * damping;
+                velY += ay * dt;
+                posY += velY * dt;
+                Left = fixedLeft;
+                Top = posY;
+
+                if ((Math.Abs(toTop - posY) < 0.4 && Math.Abs(velY) < 4.0) || nowSec > 0.65)
+                {
+                    StopSnapAnimation();
+                    Left = fixedLeft;
+                    Top = toTop;
+                }
+            };
+            _snapAnimTimer.Start();
+        }
+
+        private void StartHorizontalDodgeAnimation(double fromLeft, double toLeft, double fixedTop)
+        {
+            StopSnapAnimation();
+            _isSnapAnimating = true;
+
+            double posX = fromLeft;
+            double velX = 0.0;
+            const double stiffness = 340.0;
+            const double damping = 26.0;
+            var sw = Stopwatch.StartNew();
+            double lastSec = 0.0;
+
+            _snapAnimTimer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(10)
+            };
+            _snapAnimTimer.Tick += (s, e) =>
+            {
+                double nowSec = sw.Elapsed.TotalSeconds;
+                double dt = Math.Min(0.032, Math.Max(0.004, nowSec - lastSec));
+                lastSec = nowSec;
+
+                double ax = (toLeft - posX) * stiffness - velX * damping;
+                velX += ax * dt;
+                posX += velX * dt;
+                Left = posX;
+                Top = fixedTop;
+
+                if ((Math.Abs(toLeft - posX) < 0.4 && Math.Abs(velX) < 4.0) || nowSec > 0.65)
+                {
+                    StopSnapAnimation();
+                    Left = toLeft;
+                    Top = fixedTop;
+                }
+            };
+            _snapAnimTimer.Start();
         }
 
         private double GetDpiScale()
@@ -3516,13 +5068,46 @@ namespace AntigravityQuotaCapsule
             }
         }
 
+        private void SetDisplayDensity(DisplayDensity density, bool animate)
+        {
+            if (_displayDensity == density) return;
+            _displayDensity = density;
+            ApplyTheme();
+            RenderPools(force: true);
+            FitWindowToContent();
+
+            if (animate && _capsuleBorder != null && _capsuleScale != null)
+            {
+                var dur = TimeSpan.FromMilliseconds(175);
+                var back = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 };
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+                _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.5);
+                var opAnim = new DoubleAnimation(0.75, 1.0, dur) { EasingFunction = ease };
+                var sxAnim = new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = back };
+                var syAnim = new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = back };
+                sxAnim.Completed += (s, e) =>
+                {
+                    _capsuleBorder.BeginAnimation(UIElement.OpacityProperty, null);
+                    _capsuleBorder.Opacity = 1.0;
+                    _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    _capsuleScale.ScaleX = 1.0;
+                    _capsuleScale.ScaleY = 1.0;
+                };
+                _capsuleBorder.BeginAnimation(UIElement.OpacityProperty, opAnim);
+                _capsuleScale.BeginAnimation(ScaleTransform.ScaleXProperty, sxAnim);
+                _capsuleScale.BeginAnimation(ScaleTransform.ScaleYProperty, syAnim);
+            }
+        }
+
         private void SetVerticalLayout(bool vertical, bool animate)
         {
             if (_isVerticalLayout == vertical) return;
             _isVerticalLayout = vertical;
             ApplyTheme();
             RenderPools(force: true);
-            UpdateLayout();
+            FitWindowToContent();
 
             if (animate && _capsuleBorder != null && _capsuleScale != null)
             {
@@ -3585,6 +5170,10 @@ namespace AntigravityQuotaCapsule
             if (_liquidOverlay != null) _liquidOverlay.HideAll();
 
             _isDragging = true;
+            _hasAutoDodgeTarget = false;
+            _hasAutoDodgeTargetY = false;
+            _needsSolidBackdrop = false;
+            _consecutiveDodges = 0;
             _activeSnapEdge = DockEdge.None;
             _activeSnapStrength = 0.0;
             ApplyTheme();
@@ -3692,6 +5281,9 @@ namespace AntigravityQuotaCapsule
         {
             if (!_isDragging) return;
             _isDragging = false;
+            _lastManualDragUtc = DateTime.UtcNow;
+            _lastHeaderScanUtc = DateTime.MinValue;
+            _lastAutoDodgeUtc = DateTime.MinValue;
             ReleaseMouseCapture();
 
             Rect host = GetHostBoundsDip();
@@ -4073,14 +5665,23 @@ namespace AntigravityQuotaCapsule
                 }
             }
 
-            bool createdNew;
-            using (var mutex = new Mutex(true, "AntigravityQuotaCapsule_SingleInstance_Mutex", out createdNew))
+            // 重启瞬间若旧进程尚未完全释放互斥锁，短暂重试最多 3 次，杜绝重启后界面偶发未拉起
+            Mutex mutex = null;
+            bool createdNew = false;
+            for (int attempt = 0; attempt < 4; attempt++)
             {
-                if (!createdNew)
-                {
-                    return;
-                }
-
+                mutex = new Mutex(true, "AntigravityQuotaCapsule_SingleInstance_Mutex", out createdNew);
+                if (createdNew) break;
+                mutex.Dispose();
+                mutex = null;
+                if (attempt < 3) Thread.Sleep(300);
+            }
+            if (!createdNew || mutex == null)
+            {
+                return;
+            }
+            using (mutex)
+            {
                 UpdateChecker.CleanupOldBinary();
 
                 var app = new Application();
