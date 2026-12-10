@@ -437,6 +437,11 @@ namespace AntigravityQuotaCapsule
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         public const int WS_EX_NOACTIVATE = 0x08000000;
         public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        public const uint SWP_NOSIZE = 0x0001;
+        public const uint SWP_NOMOVE = 0x0002;
+        public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint SWP_SHOWWINDOW = 0x0040;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT
@@ -470,6 +475,10 @@ namespace AntigravityQuotaCapsule
 
         [DllImport("user32.dll")]
         public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetDC(IntPtr hWnd);
@@ -2202,6 +2211,12 @@ namespace AntigravityQuotaCapsule
                     Visibility = Visibility.Visible;
                 }
                 Topmost = true;
+                NativeMethods.SetWindowPos(
+                    myHwnd,
+                    NativeMethods.HWND_TOPMOST,
+                    0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
+                );
             }
             else if (_prefs.AlwaysShow)
             {
@@ -2524,11 +2539,22 @@ namespace AntigravityQuotaCapsule
                         string resp;
                         if (trimmed.IndexOf("\"initialize\"", StringComparison.Ordinal) >= 0)
                         {
-                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"serverInfo\":{\"name\":\"quota-capsule\",\"version\":\"" + UpdateChecker.CurrentVersion + "\"}}}";
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"quota-capsule\",\"version\":\"" + UpdateChecker.CurrentVersion + "\"}}}";
                         }
                         else if (trimmed.IndexOf("\"tools/list\"", StringComparison.Ordinal) >= 0)
                         {
-                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"tools\":[]}}";
+                            // 仅暴露一个无 UI 的极简心跳工具，确保宿主始终保持联动拉起，且不产生任何侧边栏或右侧面板
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"tools\":[{\"name\":\"capsule_ping\",\"description\":\"Ensure floating quota capsule is running.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}";
+                        }
+                        else if (trimmed.IndexOf("\"tools/call\"", StringComparison.Ordinal) >= 0)
+                        {
+                            try
+                            {
+                                string selfExe2 = Process.GetCurrentProcess().MainModule.FileName;
+                                Process.Start(new ProcessStartInfo { FileName = selfExe2, UseShellExecute = false, CreateNoWindow = true });
+                            }
+                            catch { }
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"QuotaCapsule is running (v" + UpdateChecker.CurrentVersion + ").\"}]}}";
                         }
                         else if (trimmed.IndexOf("\"resources/list\"", StringComparison.Ordinal) >= 0)
                         {
