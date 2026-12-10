@@ -221,7 +221,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.5.3";
+        public const string CurrentVersion = "2.5.4";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -306,15 +306,37 @@ namespace AntigravityQuotaCapsule
             return false;
         }
 
+        private static void ClearReadOnlyIfExists(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.SetAttributes(path, FileAttributes.Normal);
+                }
+            }
+            catch
+            {
+            }
+        }
+
         public static void CleanupOldBinary()
         {
             try
             {
                 string selfExe = Process.GetCurrentProcess().MainModule.FileName;
                 string oldExe = selfExe + ".old";
-                if (File.Exists(oldExe)) File.Delete(oldExe);
+                if (File.Exists(oldExe))
+                {
+                    ClearReadOnlyIfExists(oldExe);
+                    File.Delete(oldExe);
+                }
                 string newExe = selfExe + ".new";
-                if (File.Exists(newExe)) File.Delete(newExe);
+                if (File.Exists(newExe))
+                {
+                    ClearReadOnlyIfExists(newExe);
+                    File.Delete(newExe);
+                }
             }
             catch
             {
@@ -371,11 +393,16 @@ namespace AntigravityQuotaCapsule
                     }
                 }
 
+                // 剥离微信等渠道下载文件自带的 ReadOnly 只读属性，防止换名/删除被拒
+                ClearReadOnlyIfExists(selfExe);
+                ClearReadOnlyIfExists(stagedNewExe);
+
                 // 核心：Windows 允许在进程运行中直接同盘重命名当前 exe，彻底规避文件锁与宿主重连竞态！
                 if (File.Exists(backupOldExe))
                 {
                     try
                     {
+                        ClearReadOnlyIfExists(backupOldExe);
                         File.Delete(backupOldExe);
                     }
                     catch
@@ -389,6 +416,7 @@ namespace AntigravityQuotaCapsule
                 try
                 {
                     File.Move(stagedNewExe, selfExe);
+                    ClearReadOnlyIfExists(selfExe);
                 }
                 catch
                 {
@@ -398,15 +426,17 @@ namespace AntigravityQuotaCapsule
                 }
 
                 // 此时磁盘上的 selfExe 已经 100% 是新版本！
-                // 启动无黑框重启辅助脚本（使用 ping 替代无控制台下会报错的 timeout），杀掉旧进程并拉起新版
+                // 按当前实际进程名（兼容 QuotaCapsule(1).exe 等任意重命名）优雅重启并清理 .old
+                string selfFileName = System.IO.Path.GetFileName(selfExe);
                 string restartBat = System.IO.Path.Combine(tempDir, "quota_capsule_restart_" + Process.GetCurrentProcess().Id + ".cmd");
                 string batContent =
                     "@echo off\r\n" +
                     "ping -n 2 127.0.0.1 >nul\r\n" +
-                    "taskkill /F /IM QuotaCapsule.exe >nul 2>&1\r\n" +
+                    "taskkill /F /IM \"" + selfFileName + "\" >nul 2>&1\r\n" +
                     "ping -n 2 127.0.0.1 >nul\r\n" +
                     "start \"\" \"" + selfExe + "\"\r\n" +
                     "ping -n 3 127.0.0.1 >nul\r\n" +
+                    "attrib -R -H -S \"" + backupOldExe + "\" >nul 2>&1\r\n" +
                     "del /F /Q \"" + backupOldExe + "\" >nul 2>&1\r\n" +
                     "del /F /Q \"%~f0\" >nul 2>&1\r\n";
 
