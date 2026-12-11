@@ -1,0 +1,100 @@
+<div align="center">
+
+# Quota Capsule
+
+**Native Borderless Real-Time Quota HUD for Antigravity 2.0 & OpenAI Codex**
+
+[简体中文](README.md) | English
+
+[![Latest Release](https://img.shields.io/github/v/release/imgold2023-dot/quota-capsule?style=flat-square&color=10b981)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
+[![Clients](https://img.shields.io/badge/Clients-Antigravity%20%26%20Codex-6366f1?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
+[![Size](https://img.shields.io/badge/Single%20Binary-~122%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
+
+</div>
+
+A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.js, zero cluttered sidebar, zero Windows Registry autorun**). It blends transparently into the title bar or edge of **Antigravity 2.0** and **OpenAI Codex**, giving you instant visibility into remaining model quotas and reset countdowns without ever clicking or losing focus.
+
+## Visual Preview
+
+| Borderless Ghost HUD + Hover Reset Countdown Card | Mechanical LED & Micro Vector Rings |
+| :---: | :---: |
+| <img src="docs/assets/preview-en-hud-card.png" width="420" alt="Ghost HUD and Hover Reset Countdown Card" /> | <img src="docs/assets/preview-mechanical-and-micro.png" width="420" alt="Mechanical LED and Micro Vector Rings" /> |
+
+## Key Features (v2.8.0)
+
+- **Three Craft-Focused Visual Modes**:
+  - **Ghost HUD (Default)**: Completely borderless and transparent, sampling host window luminance in real time to adapt text contrast automatically with true-color brand vector icons.
+  - **Mechanical LED**: Inspired by Teenage Engineering & Braun — matte metallic badge, 8-segment micro LED bars, and crisp monospaced readouts.
+  - **Micro Rings**: Ultra-compact 22×22 px anti-aliased progress rings with centered 11×11 px vector brand marks (Gemini, Claude, Codex) for tight title bars.
+  - Switch smoothly via **double-click** or **right-click → Appearance ›** with fluid transition animations.
+- **0.4s Hover "Reset Countdown" Micro-Card**:
+  - Zero clutter at rest; gently hover for 0.4s to reveal a sleek, click-through dropdown card showing exact primary & weekly pool reset countdowns (e.g., `Resets in 3h 9m`, `Weekly 68% · Resets in 6d 1h`) and last sync time.
+- **Subtle Low-Quota Breathing Glow (< 20%)**:
+  - When any model pool drops below **20%**, Ghost HUD, Mechanical LED, and Micro Rings all emit a restrained warm-red breathing glow — noticeable in your peripheral vision without popups or interruptions.
+- **Full-Screen 2D Smart Avoidance & Auto-Compaction**:
+  - Uses `PrintWindow` clean host capture and pixel-gradient detection to stay clear of tabs and tiny toolbar icons (`⋮`).
+  - Automatically compacts into **Micro Rings** when available space shrinks below the full capsule width, and expands smoothly **in place** once space reopens — no jarring cross-screen jumps.
+- **Feather-Light Magnetic Docking & Aurora Edge Glow**:
+  - Dragging near any window edge illuminates a feathered aurora ribbon and edge halo on a dedicated transparent overlay, with elastic sub-pixel snap-lock.
+  - Docking to the left or right edge automatically switches to a compact vertical stack and stays locked vertically until docked back to the top or bottom.
+- **Official Real-Time Sync & Automatic Lifecycle**:
+  - **Antigravity**: Syncs every 20s via official `agy usage --json` using your existing local credentials.
+  - **Codex**: Syncs every 15s via official `codex app-server --stdio` (`account/rateLimits/read`).
+  - Appears only over Antigravity / Codex windows, never shows in the taskbar or `Alt+Tab`, never steals focus, and exits cleanly when both apps close.
+- **Auto Bilingual UI & Silent Atomic Auto-Updates**:
+  - Automatically switches between English and Simplified Chinese based on Windows UI language (or override via `--lang=en` / `--lang=zh` / `QUOTA_CAPSULE_LANG`).
+  - Silently checks GitHub Releases every 6 hours, verifies PE headers, strips read-only attributes, and performs an atomic hot-swap restart with zero popups.
+
+## Quick Start (Windows 10 / 11)
+
+> **Source Transparency**: Pure native Windows 10/11 WPF desktop HUD with zero external runtime dependencies. Full C# source is in [`capsule/QuotaCapsule.cs`](capsule/QuotaCapsule.cs) and can be built directly with built-in .NET via `.\capsule\build-capsule.ps1`.
+
+### Option 1: Install via Antigravity CLI
+```powershell
+agy plugin install https://github.com/imgold2023-dot/quota-capsule
+```
+
+### Option 2: Install via Codex Plugin Marketplace
+```powershell
+codex plugin marketplace add imgold2023-dot/quota-capsule
+codex plugin add quota-capsule@quota-capsule
+```
+
+### Option 3: Portable Single Binary (Fastest Try)
+Download **`QuotaCapsule.exe`** (~122 KB) from [Releases](https://github.com/imgold2023-dot/quota-capsule/releases/latest) and double-click to run (includes silent auto-updates).
+
+### Option 4: Local One-Click Setup (Both Clients)
+Download and extract the repo ZIP, then run:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+To cleanly remove everything, run `.\uninstall.ps1`.
+
+## Project Layout
+
+```text
+quota-capsule/
+├── .antigravity-plugin/
+│   └── plugin.json                 # Antigravity plugin manifest
+├── .agents/plugins/
+│   └── marketplace.json            # Codex plugin marketplace index
+├── plugins/quota-capsule/          # Self-contained Codex plugin bundle
+│   ├── .codex-plugin/plugin.json
+│   ├── .mcp.json
+│   ├── assets/logo.svg
+│   └── dist/QuotaCapsule.exe
+├── mcp_config.json                 # Zero-Node Antigravity lifecycle config
+├── dist/QuotaCapsule.exe           # ~122 KB native single-binary HUD
+├── capsule/
+│   ├── QuotaCapsule.cs             # Complete Windows WPF source code
+│   └── build-capsule.ps1           # Builds with built-in .NET csc.exe
+├── docs/assets/                    # High-DPI bilingual preview screenshots
+├── install.ps1 / 一键安装.bat       # One-click dual-client installer
+└── uninstall.ps1 / 一键卸载.bat     # Clean uninstaller
+```
+
+## License
+
+[MIT](LICENSE)
