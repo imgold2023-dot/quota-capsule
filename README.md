@@ -53,6 +53,10 @@
 
 ## 快速安装（Windows 10 / 11）
 
+> [!TIP]
+> **为什么双击后桌面上没立刻看到它？**
+> Quota Capsule 采用「随客户端智能显隐」设计，**仅当 Antigravity 2.0 或 OpenAI Codex 窗口处于前台时自动显现**，切到其他软件会自动隐身、两款客户端全部关闭后自动退出。下载双击 `QuotaCapsule.exe` 后，**切回 Antigravity 或 Codex 窗口即可在顶栏看到它**；如果想在桌面常驻显示，右键胶囊勾选「**始终显示**」即可。
+
 > **开源透明说明**：本工具为 **Windows 10/11 原生 WPF 桌面悬浮 HUD**（零 Node.js 依赖）。全部 C# 源码公开于 [`capsule/QuotaCapsule.cs`](capsule/QuotaCapsule.cs)，可使用 Windows 内置 .NET 运行 `.\capsule\build-capsule.ps1` 自行从源码复现编译。
 
 ### 方式一：Antigravity 官方插件命令一键安装

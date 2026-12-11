@@ -53,6 +53,10 @@ A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.j
 
 ## Quick Start (Windows 10 / 11)
 
+> [!TIP]
+> **Why doesn't it appear immediately after double-clicking?**
+> By design, Quota Capsule **follows your AI client automatically** — it only appears when an **Antigravity 2.0** or **OpenAI Codex** window is in the foreground, hides when you switch to other apps, and exits cleanly when both close. After launching `QuotaCapsule.exe`, simply **focus your Antigravity or Codex window** to see it on the title bar (or right-click the capsule → **Always Visible** to keep it pinned anywhere).
+
 > **Source Transparency**: Pure native Windows 10/11 WPF desktop HUD with zero external runtime dependencies. Full C# source is in [`capsule/QuotaCapsule.cs`](capsule/QuotaCapsule.cs) and can be built directly with built-in .NET via `.\capsule\build-capsule.ps1`.
 
 ### Option 1: Install via Antigravity CLI
