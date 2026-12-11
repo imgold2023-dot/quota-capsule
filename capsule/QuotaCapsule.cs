@@ -275,7 +275,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.8.0";
+        public const string CurrentVersion = "2.9.0";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -1838,6 +1838,7 @@ namespace AntigravityQuotaCapsule
         private readonly Border _pearlFilament;
         private readonly Border _mergeRibbon;
         private readonly Border _mergeFilament;
+        private readonly Canvas _styleGuideCanvas;
         private bool _isPlayingMerge = false;
         private bool _hasShownOnce = false;
         private int _mergeGen = 0;
@@ -1899,9 +1900,17 @@ namespace AntigravityQuotaCapsule
                 Visibility = Visibility.Collapsed
             };
 
+            _styleGuideCanvas = new Canvas
+            {
+                Background = Brushes.Transparent,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+
             _canvas.Children.Add(_ambientBloom);
             _canvas.Children.Add(_auroraRibbon);
             _canvas.Children.Add(_pearlFilament);
+            _canvas.Children.Add(_styleGuideCanvas);
             _canvas.Children.Add(_mergeRibbon);
             _canvas.Children.Add(_mergeFilament);
             Content = _canvas;
@@ -1965,8 +1974,26 @@ namespace AntigravityQuotaCapsule
             }
         }
 
-        // 拖拽靠近边缘时：在目标边缘自然折射出五段羽化极光丝带 + 半月形漫反射柔光
-        public void UpdateEdgeGuide(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, double strength, bool isLatched, Color accent, bool isDark)
+        private static LinearGradientBrush CreatePrismaticBrush(double opacityScale, bool horizontal)
+        {
+            var g = new LinearGradientBrush
+            {
+                StartPoint = horizontal ? new Point(0.0, 0.5) : new Point(0.5, 0.0),
+                EndPoint = horizontal ? new Point(1.0, 0.5) : new Point(0.5, 1.0)
+            };
+            byte aEdge = (byte)Math.Min(255, Math.Round(195 * opacityScale));
+            byte aMid = (byte)Math.Min(255, Math.Round(245 * opacityScale));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(0, 129, 140, 248), 0.0));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(aEdge, 129, 140, 248), 0.22));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(aMid, 16, 185, 129), 0.48));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(aMid, 244, 250, 255), 0.56));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(aEdge, 236, 72, 153), 0.78));
+            g.GradientStops.Add(new GradientStop(Color.FromArgb(0, 236, 72, 153), 1.0));
+            return g;
+        }
+
+        // 拖拽靠近边缘时：根据当前皮肤渲染专属边缘吸附引导动画
+        public void UpdateEdgeGuide(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, double strength, bool isLatched, Color accent, bool isDark, string visualStyle = "ghost")
         {
             if (edge == DockEdge.None || strength <= 0.02)
             {
@@ -1983,8 +2010,150 @@ namespace AntigravityQuotaCapsule
             double capW = Math.Max(46.0, capsuleVisualRectDip.Width);
             double capH = Math.Max(22.0, capsuleVisualRectDip.Height);
             bool horiz = (edge == DockEdge.Top || edge == DockEdge.Bottom);
+            string style = string.IsNullOrEmpty(visualStyle) ? "ghost" : visualStyle.ToLowerInvariant();
 
-            // 高级冷白/星光色与状态主色融合，避免廉价纯绿硬条
+            _styleGuideCanvas.Children.Clear();
+            _styleGuideCanvas.Visibility = Visibility.Collapsed;
+
+            // 1) 精密刻度（Mechanical）：分段式微型 LED 对准灯阵 + 两侧工业游标卡尺刻度
+            if (style == "mechanical")
+            {
+                _ambientBloom.Visibility = Visibility.Collapsed;
+                _auroraRibbon.Visibility = Visibility.Collapsed;
+                _pearlFilament.Visibility = Visibility.Collapsed;
+
+                int segCount = 11;
+                double span = (horiz ? capW : Math.Max(capH, 58.0)) * (isLatched ? 1.06 : (0.72 + 0.30 * easeT));
+                double segThick = isLatched ? 3.2 : 2.6;
+                double gap = 3.0;
+                double segLen = Math.Max(4.0, (span - gap * (segCount - 1)) / segCount);
+                double totalSpan = segLen * segCount + gap * (segCount - 1);
+                Color tickCol = isDark ? Color.FromArgb((byte)(170 * easeT), 220, 224, 232) : Color.FromArgb((byte)(155 * easeT), 36, 40, 48);
+
+                for (int i = 0; i < segCount; i++)
+                {
+                    double distNorm = Math.Abs(i - (segCount - 1) * 0.5) / ((segCount - 1) * 0.5);
+                    bool lit = isLatched || (1.0 - distNorm) >= (1.0 - easeT * 1.05);
+                    byte a = lit
+                        ? (byte)Math.Min(255, Math.Round((isLatched ? 245 : 205) * easeT * (1.0 - distNorm * 0.35)))
+                        : (byte)Math.Round((isDark ? 42 : 34) * easeT);
+                    var seg = new Border
+                    {
+                        Width = horiz ? segLen : segThick,
+                        Height = horiz ? segThick : segLen,
+                        CornerRadius = new CornerRadius(1.0),
+                        Background = new SolidColorBrush(lit ? Color.FromArgb(a, accent.R, accent.G, accent.B) : Color.FromArgb(a, 180, 186, 196)),
+                        SnapsToDevicePixels = true
+                    };
+                    if (horiz)
+                    {
+                        Canvas.SetLeft(seg, cx - totalSpan * 0.5 + i * (segLen + gap));
+                        Canvas.SetTop(seg, edge == DockEdge.Top ? 1.5 : (hostBoundsDip.Height - segThick - 1.5));
+                    }
+                    else
+                    {
+                        Canvas.SetLeft(seg, edge == DockEdge.Left ? 1.5 : (hostBoundsDip.Width - segThick - 1.5));
+                        Canvas.SetTop(seg, cy - totalSpan * 0.5 + i * (segLen + gap));
+                    }
+                    _styleGuideCanvas.Children.Add(seg);
+                }
+
+                // 两侧游标卡尺定位线
+                double tickLen = isLatched ? 8.5 : 6.0;
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    var tick = new Border
+                    {
+                        Width = horiz ? 1.5 : tickLen,
+                        Height = horiz ? tickLen : 1.5,
+                        Background = new SolidColorBrush(tickCol),
+                        SnapsToDevicePixels = true
+                    };
+                    if (horiz)
+                    {
+                        Canvas.SetLeft(tick, cx + side * (totalSpan * 0.5 + 5.0));
+                        Canvas.SetTop(tick, edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - tickLen));
+                    }
+                    else
+                    {
+                        Canvas.SetLeft(tick, edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - tickLen));
+                        Canvas.SetTop(tick, cy + side * (totalSpan * 0.5 + 5.0));
+                    }
+                    _styleGuideCanvas.Children.Add(tick);
+                }
+
+                _styleGuideCanvas.Visibility = Visibility.Visible;
+                return;
+            }
+
+            // 2) 极客终端（Terminal）：CRT 磷光激光扫描线 + 两侧直角定位括号 [  ===  ]
+            if (style == "terminal")
+            {
+                _ambientBloom.Visibility = Visibility.Collapsed;
+                _auroraRibbon.Visibility = Visibility.Collapsed;
+                _pearlFilament.Visibility = Visibility.Collapsed;
+
+                Color laser = isDark ? Color.FromRgb(52, 211, 153) : Color.FromRgb(16, 138, 92);
+                if (accent.R > 200 && accent.G < 130) laser = accent;
+                byte lineA = (byte)Math.Min(255, Math.Round((isLatched ? 248 : 200) * easeT));
+                var laserBrush = new SolidColorBrush(Color.FromArgb(lineA, laser.R, laser.G, laser.B));
+
+                double span = (horiz ? capW : Math.Max(capH, 54.0)) * (isLatched ? 1.04 : (1.28 - 0.24 * easeT));
+                double thick = isLatched ? 2.2 : 1.6;
+                var scanLine = new Border
+                {
+                    Width = horiz ? span : thick,
+                    Height = horiz ? thick : span,
+                    Background = laserBrush,
+                    SnapsToDevicePixels = true
+                };
+                if (isDark)
+                {
+                    scanLine.Effect = new DropShadowEffect { Color = laser, BlurRadius = isLatched ? 8.0 : 5.0, ShadowDepth = 0, Opacity = 0.78 * easeT };
+                }
+                if (horiz)
+                {
+                    Canvas.SetLeft(scanLine, cx - span * 0.5);
+                    Canvas.SetTop(scanLine, edge == DockEdge.Top ? 1.0 : (hostBoundsDip.Height - thick - 1.0));
+                }
+                else
+                {
+                    Canvas.SetLeft(scanLine, edge == DockEdge.Left ? 1.0 : (hostBoundsDip.Width - thick - 1.0));
+                    Canvas.SetTop(scanLine, cy - span * 0.5);
+                }
+                _styleGuideCanvas.Children.Add(scanLine);
+
+                // 两端直角定位括号
+                double arm = isLatched ? 8.0 : 6.0;
+                double half = span * 0.5 + 3.0;
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    var brk = new Border
+                    {
+                        Width = horiz ? 2.0 : arm,
+                        Height = horiz ? arm : 2.0,
+                        Background = laserBrush,
+                        SnapsToDevicePixels = true
+                    };
+                    if (horiz)
+                    {
+                        Canvas.SetLeft(brk, cx + side * half);
+                        Canvas.SetTop(brk, edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - arm));
+                    }
+                    else
+                    {
+                        Canvas.SetLeft(brk, edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - arm));
+                        Canvas.SetTop(brk, cy + side * half);
+                    }
+                    _styleGuideCanvas.Children.Add(brk);
+                }
+
+                _styleGuideCanvas.Visibility = Visibility.Visible;
+                return;
+            }
+
+            // 3) 液态玻璃（Glass）vs 无界融屏（Ghost）
+            bool isGlass = (style == "glass");
             Color pearl = isDark ? Color.FromRgb(236, 248, 255) : Color.FromRgb(255, 255, 255);
             Color softTint = Color.FromRgb(
                 (byte)(accent.R * 0.72 + pearl.R * 0.28),
@@ -1992,14 +2161,21 @@ namespace AntigravityQuotaCapsule
                 (byte)(accent.B * 0.72 + pearl.B * 0.28)
             );
 
-            double ribbonOp = (isLatched ? 0.92 : 0.68) * easeT;
-            double coreOp = (isLatched ? 0.98 : 0.72) * easeT;
+            double ribbonOp = (isLatched ? 0.94 : 0.70) * easeT;
+            double coreOp = (isLatched ? 1.00 : 0.75) * easeT;
 
-            _auroraRibbon.Background = CreateFeatheredBrush(accent, softTint, ribbonOp, horiz);
-            _pearlFilament.Background = CreateFeatheredBrush(softTint, isDark ? pearl : accent, coreOp, horiz);
+            if (isGlass)
+            {
+                _auroraRibbon.Background = CreatePrismaticBrush(ribbonOp, horiz);
+                _pearlFilament.Background = CreateFeatheredBrush(Color.FromRgb(186, 230, 253), pearl, coreOp, horiz);
+            }
+            else
+            {
+                _auroraRibbon.Background = CreateFeatheredBrush(accent, softTint, ribbonOp, horiz);
+                _pearlFilament.Background = CreateFeatheredBrush(softTint, isDark ? pearl : accent, coreOp, horiz);
+            }
 
-            // 半月形漫反射光晕（向窗口内壁极克制散射）
-            byte bloomA = (byte)Math.Round((isDark ? (isLatched ? 72 : 46) : (isLatched ? 52 : 32)) * easeT);
+            byte bloomA = (byte)Math.Round((isDark ? (isLatched ? (isGlass ? 88 : 72) : (isGlass ? 58 : 46)) : (isLatched ? 56 : 34)) * easeT);
             var bloomBrush = new RadialGradientBrush
             {
                 Center = new Point(0.5, 0.5),
@@ -2007,21 +2183,23 @@ namespace AntigravityQuotaCapsule
                 RadiusX = 0.5,
                 RadiusY = 0.5
             };
-            bloomBrush.GradientStops.Add(new GradientStop(Color.FromArgb(bloomA, softTint.R, softTint.G, softTint.B), 0.0));
-            bloomBrush.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(bloomA * 0.35), accent.R, accent.G, accent.B), 0.55));
-            bloomBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), 1.0));
+            Color bloomCore = isGlass ? Color.FromRgb(165, 180, 252) : softTint;
+            Color bloomEdge = isGlass ? Color.FromRgb(236, 72, 153) : accent;
+            bloomBrush.GradientStops.Add(new GradientStop(Color.FromArgb(bloomA, bloomCore.R, bloomCore.G, bloomCore.B), 0.0));
+            bloomBrush.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(bloomA * 0.38), bloomEdge.R, bloomEdge.G, bloomEdge.B), 0.55));
+            bloomBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, bloomEdge.R, bloomEdge.G, bloomEdge.B), 1.0));
             _ambientBloom.Fill = bloomBrush;
 
             if (horiz)
             {
-                double len = 48.0 + (capW * (isLatched ? 1.32 : 1.08) - 48.0) * easeT;
-                double coreLen = len * 0.74;
-                double ribbonH = isLatched ? 3.2 : 2.4;
-                double coreH = isLatched ? 1.4 : 1.1;
+                double len = 48.0 + (capW * (isLatched ? (isGlass ? 1.48 : 1.32) : (isGlass ? 1.22 : 1.08)) - 48.0) * easeT;
+                double coreLen = len * (isGlass ? 0.82 : 0.74);
+                double ribbonH = isLatched ? (isGlass ? 4.2 : 3.2) : (isGlass ? 3.2 : 2.4);
+                double coreH = isLatched ? (isGlass ? 1.8 : 1.4) : 1.1;
                 double edgeY = edge == DockEdge.Top ? 0.0 : hostBoundsDip.Height;
 
-                _ambientBloom.Width = len * 1.18;
-                _ambientBloom.Height = isLatched ? 34.0 : 24.0;
+                _ambientBloom.Width = len * (isGlass ? 1.35 : 1.18);
+                _ambientBloom.Height = isLatched ? (isGlass ? 44.0 : 34.0) : (isGlass ? 32.0 : 24.0);
                 Canvas.SetLeft(_ambientBloom, cx - _ambientBloom.Width * 0.5);
                 Canvas.SetTop(_ambientBloom, edgeY - _ambientBloom.Height * 0.5);
 
@@ -2037,14 +2215,14 @@ namespace AntigravityQuotaCapsule
             }
             else
             {
-                double len = 34.0 + (capH * (isLatched ? 1.55 : 1.25) - 34.0) * easeT;
-                double coreLen = len * 0.74;
-                double ribbonW = isLatched ? 3.2 : 2.4;
-                double coreW = isLatched ? 1.4 : 1.1;
+                double len = 34.0 + (capH * (isLatched ? (isGlass ? 1.72 : 1.55) : (isGlass ? 1.38 : 1.25)) - 34.0) * easeT;
+                double coreLen = len * (isGlass ? 0.82 : 0.74);
+                double ribbonW = isLatched ? (isGlass ? 4.2 : 3.2) : (isGlass ? 3.2 : 2.4);
+                double coreW = isLatched ? (isGlass ? 1.8 : 1.4) : 1.1;
                 double edgeX = edge == DockEdge.Left ? 0.0 : hostBoundsDip.Width;
 
-                _ambientBloom.Width = isLatched ? 34.0 : 24.0;
-                _ambientBloom.Height = len * 1.18;
+                _ambientBloom.Width = isLatched ? (isGlass ? 44.0 : 34.0) : (isGlass ? 32.0 : 24.0);
+                _ambientBloom.Height = len * (isGlass ? 1.35 : 1.18);
                 Canvas.SetLeft(_ambientBloom, edgeX - _ambientBloom.Width * 0.5);
                 Canvas.SetTop(_ambientBloom, cy - _ambientBloom.Height * 0.5);
 
@@ -2064,8 +2242,8 @@ namespace AntigravityQuotaCapsule
             _pearlFilament.Visibility = Visibility.Visible;
         }
 
-        // 触边落锁瞬间：两头羽化极光光刃沿边缘向两侧优雅舒展并融化消散（380ms QuarticEaseOut）
-        public void TriggerMergeShimmer(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, Color accent, bool isDark)
+        // 触边落锁瞬间：按当前皮肤触发专属节奏与材质的收束闪耀动画
+        public void TriggerMergeShimmer(Rect hostBoundsDip, Rect capsuleVisualRectDip, DockEdge edge, Color accent, bool isDark, string visualStyle = "ghost")
         {
             if (edge == DockEdge.None)
             {
@@ -2084,6 +2262,7 @@ namespace AntigravityQuotaCapsule
             double capW = Math.Max(50.0, capsuleVisualRectDip.Width);
             double capH = Math.Max(22.0, capsuleVisualRectDip.Height);
             bool horiz = (edge == DockEdge.Top || edge == DockEdge.Bottom);
+            string style = string.IsNullOrEmpty(visualStyle) ? "ghost" : visualStyle.ToLowerInvariant();
 
             Color pearl = isDark ? Color.FromRgb(245, 252, 255) : Color.FromRgb(255, 255, 255);
             Color softTint = Color.FromRgb(
@@ -2092,25 +2271,52 @@ namespace AntigravityQuotaCapsule
                 (byte)(accent.B * 0.65 + pearl.B * 0.35)
             );
 
-            _mergeRibbon.Background = CreateFeatheredBrush(accent, softTint, 0.95, horiz);
-            _mergeFilament.Background = CreateFeatheredBrush(softTint, isDark ? pearl : accent, 1.0, horiz);
+            if (style == "glass")
+            {
+                _mergeRibbon.Background = CreatePrismaticBrush(1.0, horiz);
+                _mergeFilament.Background = CreateFeatheredBrush(Color.FromRgb(186, 230, 253), pearl, 1.0, horiz);
+            }
+            else if (style == "terminal")
+            {
+                Color laser = isDark ? Color.FromRgb(52, 211, 153) : Color.FromRgb(16, 138, 92);
+                if (accent.R > 200 && accent.G < 130) laser = accent;
+                _mergeRibbon.Background = new SolidColorBrush(Color.FromArgb(220, laser.R, laser.G, laser.B));
+                _mergeFilament.Background = new SolidColorBrush(Color.FromArgb(255, 220, 255, 240));
+            }
+            else if (style == "mechanical")
+            {
+                _mergeRibbon.Background = CreateFeatheredBrush(accent, pearl, 0.90, horiz);
+                _mergeFilament.Background = new SolidColorBrush(Color.FromArgb(245, pearl.R, pearl.G, pearl.B));
+            }
+            else
+            {
+                _mergeRibbon.Background = CreateFeatheredBrush(accent, softTint, 0.95, horiz);
+                _mergeFilament.Background = CreateFeatheredBrush(softTint, isDark ? pearl : accent, 1.0, horiz);
+            }
+
             _mergeRibbon.Visibility = Visibility.Visible;
             _mergeFilament.Visibility = Visibility.Visible;
 
-            var durWave = TimeSpan.FromMilliseconds(390);
-            var durCore = TimeSpan.FromMilliseconds(280);
+            double waveMs = style == "glass" ? 460 : (style == "terminal" ? 210 : (style == "mechanical" ? 250 : 390));
+            double coreMs = style == "glass" ? 340 : (style == "terminal" ? 150 : (style == "mechanical" ? 180 : 280));
+            var durWave = TimeSpan.FromMilliseconds(waveMs);
+            var durCore = TimeSpan.FromMilliseconds(coreMs);
             var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
 
             if (horiz)
             {
-                double startLen = capW * 0.65;
-                double endLen = Math.Max(capW * 1.95, 280.0);
-                double yWave = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - 3.2);
-                double yCore = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - 1.5);
+                double startLen = capW * (style == "terminal" ? 1.15 : 0.65);
+                double endLen = style == "glass"
+                    ? Math.Max(capW * 2.25, 320.0)
+                    : (style == "terminal" ? capW * 1.45 : (style == "mechanical" ? capW * 1.30 : Math.Max(capW * 1.95, 280.0)));
+                double waveH = style == "glass" ? 4.2 : (style == "terminal" ? 2.2 : 3.2);
+                double coreH = style == "glass" ? 1.8 : 1.5;
+                double yWave = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - waveH);
+                double yCore = edge == DockEdge.Top ? 0.0 : (hostBoundsDip.Height - coreH);
 
-                _mergeRibbon.Height = 3.2;
+                _mergeRibbon.Height = waveH;
                 Canvas.SetTop(_mergeRibbon, yWave);
-                _mergeFilament.Height = 1.5;
+                _mergeFilament.Height = coreH;
                 Canvas.SetTop(_mergeFilament, yCore);
 
                 AnimateHorizontalFilament(_mergeRibbon, cx, startLen, endLen, 0.95, durWave, ease, gen, true);
@@ -2118,14 +2324,18 @@ namespace AntigravityQuotaCapsule
             }
             else
             {
-                double startLen = capH * 0.75;
-                double endLen = Math.Max(capH * 3.8, 170.0);
-                double xWave = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - 3.2);
-                double xCore = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - 1.5);
+                double startLen = capH * (style == "terminal" ? 1.15 : 0.75);
+                double endLen = style == "glass"
+                    ? Math.Max(capH * 4.2, 200.0)
+                    : (style == "terminal" ? Math.Max(capH * 2.2, 120.0) : Math.Max(capH * 3.8, 170.0));
+                double waveW = style == "glass" ? 4.2 : (style == "terminal" ? 2.2 : 3.2);
+                double coreW = style == "glass" ? 1.8 : 1.5;
+                double xWave = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - waveW);
+                double xCore = edge == DockEdge.Left ? 0.0 : (hostBoundsDip.Width - coreW);
 
-                _mergeRibbon.Width = 3.2;
+                _mergeRibbon.Width = waveW;
                 Canvas.SetLeft(_mergeRibbon, xWave);
-                _mergeFilament.Width = 1.5;
+                _mergeFilament.Width = coreW;
                 Canvas.SetLeft(_mergeFilament, xCore);
 
                 AnimateVerticalFilament(_mergeRibbon, cy, startLen, endLen, 0.95, durWave, ease, gen, true);
@@ -2167,7 +2377,7 @@ namespace AntigravityQuotaCapsule
             _isPlayingMerge = false;
             _mergeRibbon.Visibility = Visibility.Collapsed;
             _mergeFilament.Visibility = Visibility.Collapsed;
-            if (_auroraRibbon.Visibility != Visibility.Visible)
+            if (_auroraRibbon.Visibility != Visibility.Visible && _styleGuideCanvas.Visibility != Visibility.Visible)
             {
                 Visibility = Visibility.Hidden;
             }
@@ -2178,6 +2388,8 @@ namespace AntigravityQuotaCapsule
             _ambientBloom.Visibility = Visibility.Collapsed;
             _auroraRibbon.Visibility = Visibility.Collapsed;
             _pearlFilament.Visibility = Visibility.Collapsed;
+            _styleGuideCanvas.Children.Clear();
+            _styleGuideCanvas.Visibility = Visibility.Collapsed;
             if (!_isPlayingMerge && Visibility == Visibility.Visible)
             {
                 Visibility = Visibility.Hidden;
@@ -2191,6 +2403,8 @@ namespace AntigravityQuotaCapsule
             _ambientBloom.Visibility = Visibility.Collapsed;
             _auroraRibbon.Visibility = Visibility.Collapsed;
             _pearlFilament.Visibility = Visibility.Collapsed;
+            _styleGuideCanvas.Children.Clear();
+            _styleGuideCanvas.Visibility = Visibility.Collapsed;
             _mergeRibbon.Visibility = Visibility.Collapsed;
             _mergeFilament.Visibility = Visibility.Collapsed;
             if (Visibility == Visibility.Visible)
@@ -2222,6 +2436,8 @@ namespace AntigravityQuotaCapsule
         private MenuItem _styleParentMenuItem;
         private MenuItem _styleGhostMenuItem;
         private MenuItem _styleMechMenuItem;
+        private MenuItem _styleGlassMenuItem;
+        private MenuItem _styleTerminalMenuItem;
         private MenuItem _microModeMenuItem;
         private ContextMenu _contextMenu;
         private Popup _hoverCardPopup;
@@ -2234,6 +2450,13 @@ namespace AntigravityQuotaCapsule
 
         private volatile QuotaSnapshot _antigravitySnapshot;
         private volatile QuotaSnapshot _codexSnapshot;
+        private struct BurnSample
+        {
+            public DateTime Utc;
+            public int RemainingPercent;
+        }
+        private readonly object _burnLock = new object();
+        private readonly Dictionary<string, List<BurnSample>> _burnHistory = new Dictionary<string, List<BurnSample>>(StringComparer.OrdinalIgnoreCase);
         private volatile bool _isUpdating = false;
         private bool _isStyleAnimating = false;
         private string _lastAttemptedUpdateVersion = "";
@@ -2377,7 +2600,11 @@ namespace AntigravityQuotaCapsule
                         {
                             _antigravitySnapshot = snap;
                             _lastAgPollUtc = DateTime.UtcNow;
-                            if (snap.Ok) SaveAntigravityCache(snap);
+                            if (snap.Ok)
+                            {
+                                RecordBurnRateSamples(HostClient.Antigravity, snap);
+                                SaveAntigravityCache(snap);
+                            }
                             Dispatcher.BeginInvoke(new Action(() => RenderPools(force: false)));
                         }
                     }
@@ -2405,6 +2632,7 @@ namespace AntigravityQuotaCapsule
                         {
                             _codexSnapshot = snap;
                             _lastCodexPollUtc = DateTime.UtcNow;
+                            if (snap.Ok) RecordBurnRateSamples(HostClient.Codex, snap);
                             Dispatcher.BeginInvoke(new Action(() => RenderPools(force: false)));
                         }
                     }
@@ -2566,6 +2794,8 @@ namespace AntigravityQuotaCapsule
                             {
                                 if (IsPointInsideVisual(_styleGhostMenuItem, clickX, clickY) ||
                                     IsPointInsideVisual(_styleMechMenuItem, clickX, clickY) ||
+                                    IsPointInsideVisual(_styleGlassMenuItem, clickX, clickY) ||
+                                    IsPointInsideVisual(_styleTerminalMenuItem, clickX, clickY) ||
                                     IsPointInsideVisual(_microModeMenuItem, clickX, clickY))
                                 {
                                     return;
@@ -2611,9 +2841,137 @@ namespace AntigravityQuotaCapsule
             SyncWindowVisibilityAndPosition();
         }
 
+        private static string NormalizeVisualStyle(string style)
+        {
+            if (string.Equals(style, "mechanical", StringComparison.OrdinalIgnoreCase)) return "mechanical";
+            if (string.Equals(style, "glass", StringComparison.OrdinalIgnoreCase)) return "glass";
+            if (string.Equals(style, "terminal", StringComparison.OrdinalIgnoreCase)) return "terminal";
+            return "ghost";
+        }
+
+        private string GetCurrentVisualStyle()
+        {
+            return _prefs != null ? NormalizeVisualStyle(_prefs.VisualStyle) : "ghost";
+        }
+
+        private string GetNextVisualStyle()
+        {
+            string cur = GetCurrentVisualStyle();
+            if (cur == "ghost") return "mechanical";
+            if (cur == "mechanical") return "glass";
+            if (cur == "glass") return "terminal";
+            return "ghost";
+        }
+
         private bool IsMechanicalStyle()
         {
-            return _prefs != null && string.Equals(_prefs.VisualStyle, "mechanical", StringComparison.OrdinalIgnoreCase);
+            return GetCurrentVisualStyle() == "mechanical";
+        }
+
+        private bool IsGlassStyle()
+        {
+            return GetCurrentVisualStyle() == "glass";
+        }
+
+        private bool IsTerminalStyle()
+        {
+            return GetCurrentVisualStyle() == "terminal";
+        }
+
+        private void RecordBurnRateSamples(HostClient client, QuotaSnapshot snap)
+        {
+            if (snap == null || !snap.Ok || snap.Pools == null) return;
+            DateTime nowUtc = DateTime.UtcNow;
+            DateTime cutoff = nowUtc.AddMinutes(-30);
+            lock (_burnLock)
+            {
+                for (int i = 0; i < snap.Pools.Count; i++)
+                {
+                    QuotaPool p = snap.Pools[i];
+                    if (p == null) continue;
+                    string key = client.ToString() + ":" + (!string.IsNullOrWhiteSpace(p.Id) ? p.Id.Trim() : (p.Name ?? ("pool" + i)));
+                    int pct = Math.Max(0, Math.Min(100, p.RemainingPercent));
+
+                    List<BurnSample> list;
+                    if (!_burnHistory.TryGetValue(key, out list))
+                    {
+                        list = new List<BurnSample>();
+                        _burnHistory[key] = list;
+                    }
+
+                    // 若额度明显回升（说明刚满血重置），清空旧窗口重新计算
+                    if (list.Count > 0 && pct > list[list.Count - 1].RemainingPercent + 2)
+                    {
+                        list.Clear();
+                    }
+
+                    list.Add(new BurnSample { Utc = nowUtc, RemainingPercent = pct });
+                    while (list.Count > 1 && (list[0].Utc < cutoff || list.Count > 90))
+                    {
+                        list.RemoveAt(0);
+                    }
+                }
+            }
+        }
+
+        private string TryFormatBurnRateForecast(HostClient client, QuotaPool pool, int index, out bool warnBeforeReset)
+        {
+            warnBeforeReset = false;
+            if (pool == null) return null;
+            int currentPct = Math.Max(0, Math.Min(100, pool.RemainingPercent));
+            if (currentPct <= 0) return null;
+
+            string key = client.ToString() + ":" + (!string.IsNullOrWhiteSpace(pool.Id) ? pool.Id.Trim() : (pool.Name ?? ("pool" + index)));
+            BurnSample oldest;
+            BurnSample newest;
+            lock (_burnLock)
+            {
+                List<BurnSample> list;
+                if (!_burnHistory.TryGetValue(key, out list) || list.Count < 2)
+                {
+                    return null;
+                }
+                oldest = list[0];
+                newest = list[list.Count - 1];
+            }
+
+            double elapsedMin = (newest.Utc - oldest.Utc).TotalMinutes;
+            int drop = oldest.RemainingPercent - currentPct;
+            if (elapsedMin < 1.5 || drop < 1) return null;
+
+            double pctPerMin = drop / elapsedMin;
+            if (pctPerMin <= 0.0001) return null;
+
+            double etaMin = currentPct / pctPerMin;
+            if (etaMin < 1.0 || etaMin > 1440.0) return null;
+
+            int pctPerHour = Math.Max(1, (int)Math.Round(pctPerMin * 60.0));
+            if (!string.IsNullOrWhiteSpace(pool.ResetAtIso))
+            {
+                DateTime resetUtc;
+                if (DateTime.TryParse(pool.ResetAtIso, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out resetUtc))
+                {
+                    double resetMin = (resetUtc - DateTime.UtcNow).TotalMinutes;
+                    if (resetMin > 2.0 && etaMin < resetMin)
+                    {
+                        warnBeforeReset = true;
+                    }
+                }
+            }
+
+            int totalMin = Math.Max(1, (int)Math.Round(etaMin));
+            int h = totalMin / 60;
+            int m = totalMin % 60;
+            string durStr;
+            if (h > 0 && m > 0) durStr = h + "h " + m + "m";
+            else if (h > 0) durStr = h + "h";
+            else durStr = m + "m";
+
+            if (I18n.IsChinese)
+            {
+                return "按当前速度约 " + durStr + " 后见底（-" + pctPerHour + "%/h）";
+            }
+            return "~" + durStr + " left at current pace (-" + pctPerHour + "%/h)";
         }
 
         private void BuildVisualTree()
@@ -2981,6 +3339,25 @@ namespace AntigravityQuotaCapsule
                     });
                 }
 
+                // 实时消耗速率预测（Burn Rate）
+                bool warnBeforeReset;
+                string burnLine = TryFormatBurnRateForecast(_activeClient, pool, i, out warnBeforeReset);
+                if (!string.IsNullOrEmpty(burnLine))
+                {
+                    Brush burnBrush = warnBeforeReset
+                        ? new SolidColorBrush(_isDarkTheme ? Color.FromRgb(245, 186, 84) : Color.FromRgb(196, 124, 14))
+                        : mutedBrush;
+                    itemStack.Children.Add(new TextBlock
+                    {
+                        Text = burnLine,
+                        FontFamily = UiFont,
+                        FontSize = 9.7,
+                        FontWeight = warnBeforeReset ? FontWeights.Medium : FontWeights.Normal,
+                        Foreground = burnBrush,
+                        Margin = new Thickness(17, 2.2, 0, 0)
+                    });
+                }
+
                 _hoverCardContent.Children.Add(itemStack);
             }
 
@@ -3094,11 +3471,9 @@ namespace AntigravityQuotaCapsule
 
         private void SwitchVisualStyleAnimated(string targetStyle)
         {
-            string normalized = string.Equals(targetStyle, "mechanical", StringComparison.OrdinalIgnoreCase)
-                ? "mechanical"
-                : "ghost";
+            string normalized = NormalizeVisualStyle(targetStyle);
             if (_isStyleAnimating) return;
-            if (string.Equals(_prefs.VisualStyle ?? "ghost", normalized, StringComparison.OrdinalIgnoreCase)) return;
+            if (string.Equals(GetCurrentVisualStyle(), normalized, StringComparison.OrdinalIgnoreCase)) return;
 
             _isStyleAnimating = true;
 
@@ -3189,11 +3564,13 @@ namespace AntigravityQuotaCapsule
             };
             _loginAgyMenuItem.Click += (s, e) => LaunchAgyLogin();
 
+            string curStyle = GetCurrentVisualStyle();
+
             _styleGhostMenuItem = new MenuItem
             {
                 Header = I18n.T("无界融屏 (Ghost)", "Ghost HUD"),
                 IsCheckable = true,
-                IsChecked = !IsMechanicalStyle(),
+                IsChecked = curStyle == "ghost",
                 Style = itemStyle
             };
             _styleGhostMenuItem.Click += (s, e) => SwitchVisualStyleAnimated("ghost");
@@ -3202,10 +3579,28 @@ namespace AntigravityQuotaCapsule
             {
                 Header = I18n.T("精密刻度 (Mechanical)", "Mechanical LED"),
                 IsCheckable = true,
-                IsChecked = IsMechanicalStyle(),
+                IsChecked = curStyle == "mechanical",
                 Style = itemStyle
             };
             _styleMechMenuItem.Click += (s, e) => SwitchVisualStyleAnimated("mechanical");
+
+            _styleGlassMenuItem = new MenuItem
+            {
+                Header = I18n.T("液态玻璃 (Glass)", "Liquid Glass"),
+                IsCheckable = true,
+                IsChecked = curStyle == "glass",
+                Style = itemStyle
+            };
+            _styleGlassMenuItem.Click += (s, e) => SwitchVisualStyleAnimated("glass");
+
+            _styleTerminalMenuItem = new MenuItem
+            {
+                Header = I18n.T("极客终端 (Terminal)", "Retro Terminal"),
+                IsCheckable = true,
+                IsChecked = curStyle == "terminal",
+                Style = itemStyle
+            };
+            _styleTerminalMenuItem.Click += (s, e) => SwitchVisualStyleAnimated("terminal");
 
             _microModeMenuItem = new MenuItem
             {
@@ -3231,6 +3626,8 @@ namespace AntigravityQuotaCapsule
             };
             _styleParentMenuItem.Items.Add(_styleGhostMenuItem);
             _styleParentMenuItem.Items.Add(_styleMechMenuItem);
+            _styleParentMenuItem.Items.Add(_styleGlassMenuItem);
+            _styleParentMenuItem.Items.Add(_styleTerminalMenuItem);
             _styleParentMenuItem.Items.Add(CreateModernSeparator());
             _styleParentMenuItem.Items.Add(_microModeMenuItem);
 
@@ -3303,9 +3700,11 @@ namespace AntigravityQuotaCapsule
                                  string.Equals(agSnap.Error, "AGY_AUTH_REQUIRED", StringComparison.Ordinal);
                 _loginAgyMenuItem.Visibility = needLogin ? Visibility.Visible : Visibility.Collapsed;
 
-                bool isMech = IsMechanicalStyle();
-                _styleGhostMenuItem.IsChecked = !isMech;
-                _styleMechMenuItem.IsChecked = isMech;
+                string openStyle = GetCurrentVisualStyle();
+                _styleGhostMenuItem.IsChecked = openStyle == "ghost";
+                _styleMechMenuItem.IsChecked = openStyle == "mechanical";
+                if (_styleGlassMenuItem != null) _styleGlassMenuItem.IsChecked = openStyle == "glass";
+                if (_styleTerminalMenuItem != null) _styleTerminalMenuItem.IsChecked = openStyle == "terminal";
                 if (_microModeMenuItem != null) _microModeMenuItem.IsChecked = (_displayDensity == DisplayDensity.Micro);
 
                 if (_isUpdating)
@@ -3643,6 +4042,84 @@ namespace AntigravityQuotaCapsule
 
             bool isMicro = _displayDensity == DisplayDensity.Micro;
 
+            if (IsGlassStyle())
+            {
+                // 液态玻璃（Liquid Glass）：高光斜向渐变描边 + 半透明磨砂玻璃胶囊 + 柔和浮空投影
+                _capsuleBorder.CornerRadius = new CornerRadius(isMicro ? 14 : (_isVerticalLayout ? 13 : 15));
+                _capsuleBorder.Padding = isMicro
+                    ? new Thickness(6, 4, 6, 4)
+                    : (_isVerticalLayout ? new Thickness(11, 9, 11, 9) : new Thickness(13, 5, 13, 5));
+                if (_isDarkTheme)
+                {
+                    var glassBg = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(1, 1)
+                    };
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)214 : (byte)194, 34, 38, 52), 0.0));
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)204 : (byte)180, 18, 21, 30), 1.0));
+                    _capsuleBorder.Background = glassBg;
+
+                    var glassBorder = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(0.8, 1)
+                    };
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)135 : (byte)96, 255, 255, 255), 0.0));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(46, 129, 140, 248), 0.5));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(30, 255, 255, 255), 1.0));
+                    _capsuleBorder.BorderBrush = glassBorder;
+                    if (_mechanicalShadow != null) _mechanicalShadow.Opacity = 0.30;
+                }
+                else
+                {
+                    var glassBg = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(1, 1)
+                    };
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)236 : (byte)218, 255, 255, 255), 0.0));
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)228 : (byte)204, 236, 240, 249), 1.0));
+                    _capsuleBorder.Background = glassBg;
+
+                    var glassBorder = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(0.8, 1)
+                    };
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(190, 255, 255, 255), 0.0));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(52, 99, 102, 241), 0.55));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(38, 15, 23, 42), 1.0));
+                    _capsuleBorder.BorderBrush = glassBorder;
+                    if (_mechanicalShadow != null) _mechanicalShadow.Opacity = 0.12;
+                }
+                _capsuleBorder.Effect = _mechanicalShadow;
+                return;
+            }
+
+            if (IsTerminalStyle())
+            {
+                // 极客终端（Retro Terminal）：CRT 锐利微边框 + 深黑磷光底板
+                _capsuleBorder.CornerRadius = new CornerRadius(isMicro ? 10 : 4);
+                _capsuleBorder.Padding = isMicro
+                    ? new Thickness(6, 4, 6, 4)
+                    : (_isVerticalLayout ? new Thickness(9, 7, 9, 7) : new Thickness(10, 4.5, 10, 4.5));
+                if (_isDarkTheme)
+                {
+                    _capsuleBorder.Background = new SolidColorBrush(Color.FromArgb(242, 9, 13, 11));
+                    _capsuleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(_isHovered ? (byte)150 : (byte)92, 52, 211, 153));
+                    if (_mechanicalShadow != null) _mechanicalShadow.Opacity = 0.24;
+                }
+                else
+                {
+                    _capsuleBorder.Background = new SolidColorBrush(Color.FromArgb(245, 242, 246, 243));
+                    _capsuleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(_isHovered ? (byte)145 : (byte)96, 16, 128, 86));
+                    if (_mechanicalShadow != null) _mechanicalShadow.Opacity = 0.08;
+                }
+                _capsuleBorder.Effect = _mechanicalShadow;
+                return;
+            }
+
             if (IsMechanicalStyle())
             {
                 // 方案 B（精密机械刻度）：哑光金属铭牌 + 1px 蚀刻边框 + 柔和贴地阴影
@@ -3870,7 +4347,7 @@ namespace AntigravityQuotaCapsule
         {
             var sb = new StringBuilder();
             sb.Append(client).Append('|').Append(_isDarkTheme).Append('|')
-              .Append(IsMechanicalStyle() ? "mech" : "ghost").Append('|')
+              .Append(GetCurrentVisualStyle()).Append('|')
               .Append(_isVerticalLayout ? "V" : "H").Append('|')
               .Append((int)_displayDensity).Append('|');
             if (snap == null || !snap.Ok || snap.Pools == null)
@@ -3974,6 +4451,18 @@ namespace AntigravityQuotaCapsule
             if (IsMechanicalStyle())
             {
                 RenderMechanicalPools(snapshot, labelBrush, mutedBrush, valueDefaultBrush);
+                return;
+            }
+
+            if (IsGlassStyle())
+            {
+                RenderGlassPools(snapshot, labelBrush, mutedBrush, valueDefaultBrush);
+                return;
+            }
+
+            if (IsTerminalStyle())
+            {
+                RenderTerminalPools(snapshot, mutedBrush);
                 return;
             }
 
@@ -4597,6 +5086,314 @@ namespace AntigravityQuotaCapsule
             }
         }
 
+        private void RenderGlassPools(QuotaSnapshot snapshot, Brush labelBrush, Brush mutedBrush, Brush valueDefaultBrush)
+        {
+            var sepBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(32, 255, 255, 255)
+                : Color.FromArgb(26, 15, 23, 42));
+            var trackBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(36, 255, 255, 255)
+                : Color.FromArgb(24, 15, 23, 42));
+
+            for (int i = 0; i < snapshot.Pools.Count; i++)
+            {
+                QuotaPool pool = snapshot.Pools[i];
+                int clamped = Math.Max(0, Math.Min(100, pool.RemainingPercent));
+                Color accent = GetAccentColor(pool.Status);
+                string poolName = string.IsNullOrWhiteSpace(pool.Name) ? "Model" : pool.Name.Trim();
+
+                if (i > 0)
+                {
+                    if (_isVerticalLayout)
+                    {
+                        _poolsPanel.Children.Add(new Border
+                        {
+                            Height = 1,
+                            Background = sepBrush,
+                            Margin = new Thickness(0, 6, 0, 6),
+                            SnapsToDevicePixels = true
+                        });
+                    }
+                    else
+                    {
+                        _poolsPanel.Children.Add(new Border
+                        {
+                            Width = 1,
+                            Height = 16,
+                            Background = sepBrush,
+                            Margin = new Thickness(10, 0, 10, 0),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            SnapsToDevicePixels = true
+                        });
+                    }
+                }
+
+                // 流体渐变进度条画刷
+                var fillGrad = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5),
+                    EndPoint = new Point(1, 0.5)
+                };
+                if (clamped < 20)
+                {
+                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(249, 115, 22), 0.0));
+                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(239, 68, 68), 1.0));
+                }
+                else if (clamped < 50)
+                {
+                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(245, 158, 11), 0.0));
+                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(251, 191, 36), 1.0));
+                }
+                else
+                {
+                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(129, 140, 248), 0.0));
+                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(16, 185, 129), 1.0));
+                }
+
+                var barTrack = new Border
+                {
+                    Width = _isVerticalLayout ? 114 : 42,
+                    Height = 4.5,
+                    CornerRadius = new CornerRadius(2.25),
+                    Background = trackBrush,
+                    Margin = _isVerticalLayout ? new Thickness(0, 4.5, 0, 0) : new Thickness(6, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ClipToBounds = true
+                };
+                var barFill = new Border
+                {
+                    Width = (_isVerticalLayout ? 114.0 : 42.0) * (clamped / 100.0),
+                    Height = 4.5,
+                    CornerRadius = new CornerRadius(2.25),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Background = fillGrad
+                };
+                barTrack.Child = barFill;
+                if (clamped < 20)
+                {
+                    ApplyBreathingGlow(barTrack, accent, 8.0, 0.30, 0.95);
+                }
+
+                var pctText = new TextBlock
+                {
+                    Text = clamped + "%",
+                    FontFamily = DisplayFont,
+                    FontSize = 11.6,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = clamped < 20 ? new SolidColorBrush(accent) : valueDefaultBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Typography.SetNumeralAlignment(pctText, FontNumeralAlignment.Tabular);
+
+                if (_isVerticalLayout)
+                {
+                    var block = new StackPanel { Orientation = Orientation.Vertical };
+                    var topRow = new Grid();
+                    topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var leftPart = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Margin = new Thickness(0, 0, 10, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    leftPart.Children.Add(new Border
+                    {
+                        Margin = new Thickness(0, 0, 5, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = CreateBrandVectorIcon(poolName, GetPoolBrandBrush(poolName))
+                    });
+                    leftPart.Children.Add(new TextBlock
+                    {
+                        Text = poolName,
+                        FontFamily = UiFont,
+                        FontSize = 10.8,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = labelBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    Grid.SetColumn(leftPart, 0);
+                    topRow.Children.Add(leftPart);
+
+                    var rightPart = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    rightPart.Children.Add(pctText);
+                    if (!string.IsNullOrWhiteSpace(pool.SecondaryNote))
+                    {
+                        var secTb = new TextBlock
+                        {
+                            Text = " " + pool.SecondaryNote.Trim(),
+                            FontFamily = UiFont,
+                            FontSize = 9.5,
+                            Foreground = mutedBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        Typography.SetNumeralAlignment(secTb, FontNumeralAlignment.Tabular);
+                        rightPart.Children.Add(secTb);
+                    }
+                    Grid.SetColumn(rightPart, 1);
+                    topRow.Children.Add(rightPart);
+
+                    block.Children.Add(topRow);
+                    block.Children.Add(barTrack);
+                    _poolsPanel.Children.Add(block);
+                }
+                else
+                {
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    row.Children.Add(new Border
+                    {
+                        Margin = new Thickness(0, 0, 5, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = CreateBrandVectorIcon(poolName, GetPoolBrandBrush(poolName))
+                    });
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = poolName,
+                        FontFamily = UiFont,
+                        FontSize = 11.0,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = labelBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    row.Children.Add(barTrack);
+                    row.Children.Add(pctText);
+                    if (!string.IsNullOrWhiteSpace(pool.SecondaryNote))
+                    {
+                        var secTb = new TextBlock
+                        {
+                            Text = " " + pool.SecondaryNote.Trim(),
+                            FontFamily = UiFont,
+                            FontSize = 9.8,
+                            Foreground = mutedBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        Typography.SetNumeralAlignment(secTb, FontNumeralAlignment.Tabular);
+                        row.Children.Add(secTb);
+                    }
+                    _poolsPanel.Children.Add(row);
+                }
+            }
+        }
+
+        private void RenderTerminalPools(QuotaSnapshot snapshot, Brush mutedBrush)
+        {
+            Color termGreen = _isDarkTheme ? Color.FromRgb(52, 211, 153) : Color.FromRgb(16, 138, 92);
+            Color termAmber = _isDarkTheme ? Color.FromRgb(251, 191, 36) : Color.FromRgb(194, 120, 12);
+            Color termRed = _isDarkTheme ? Color.FromRgb(248, 113, 113) : Color.FromRgb(210, 52, 58);
+            var labelBrush = new SolidColorBrush(_isDarkTheme ? Color.FromRgb(134, 239, 172) : Color.FromRgb(22, 101, 52));
+            var sepBrush = new SolidColorBrush(_isDarkTheme ? Color.FromArgb(90, 52, 211, 153) : Color.FromArgb(90, 16, 138, 92));
+
+            for (int i = 0; i < snapshot.Pools.Count; i++)
+            {
+                QuotaPool pool = snapshot.Pools[i];
+                int clamped = Math.Max(0, Math.Min(100, pool.RemainingPercent));
+                string poolName = string.IsNullOrWhiteSpace(pool.Name) ? "MOD" : pool.Name.Trim();
+                string shortTag;
+                if (poolName.IndexOf("gemini", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "GEM";
+                else if (poolName.IndexOf("claude", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CLD";
+                else if (poolName.IndexOf("codex", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CDX";
+                else shortTag = poolName.Length > 3 ? poolName.Substring(0, 3).ToUpperInvariant() : poolName.ToUpperInvariant();
+
+                Color valColor = clamped < 20 ? termRed : (clamped < 50 ? termAmber : termGreen);
+                var valBrush = new SolidColorBrush(valColor);
+
+                int totalBlocks = 8;
+                int filled = clamped == 0 ? 0 : Math.Max(1, (int)Math.Round(clamped / 100.0 * totalBlocks));
+                string asciiBar = "[" + new string('\u2588', filled) + new string('\u2591', totalBlocks - filled) + "]";
+
+                if (i > 0)
+                {
+                    if (_isVerticalLayout)
+                    {
+                        _poolsPanel.Children.Add(new Border
+                        {
+                            Height = 1,
+                            Background = sepBrush,
+                            Margin = new Thickness(0, 4, 0, 4),
+                            SnapsToDevicePixels = true
+                        });
+                    }
+                    else
+                    {
+                        _poolsPanel.Children.Add(new TextBlock
+                        {
+                            Text = " | ",
+                            FontFamily = MonoFont,
+                            FontSize = 11.0,
+                            Foreground = sepBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        });
+                    }
+                }
+
+                var row = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                row.Children.Add(new TextBlock
+                {
+                    Text = shortTag + " ",
+                    FontFamily = MonoFont,
+                    FontSize = 10.8,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = labelBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                var barTb = new TextBlock
+                {
+                    Text = asciiBar + " ",
+                    FontFamily = MonoFont,
+                    FontSize = 10.6,
+                    Foreground = valBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                if (_isDarkTheme && clamped >= 20)
+                {
+                    barTb.Effect = new DropShadowEffect
+                    {
+                        Color = valColor,
+                        BlurRadius = 5.0,
+                        ShadowDepth = 0,
+                        Opacity = 0.42
+                    };
+                }
+                else if (clamped < 20)
+                {
+                    ApplyBreathingGlow(barTb, termRed, 7.5, 0.30, 0.95);
+                }
+                row.Children.Add(barTb);
+
+                var pctTb = new TextBlock
+                {
+                    Text = clamped.ToString().PadLeft(2) + "%",
+                    FontFamily = MonoFont,
+                    FontSize = 11.0,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = valBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Typography.SetNumeralAlignment(pctTb, FontNumeralAlignment.Tabular);
+                row.Children.Add(pctTb);
+
+                if (!string.IsNullOrWhiteSpace(pool.SecondaryNote) && !_isVerticalLayout)
+                {
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = pool.SecondaryNote.Trim(),
+                        FontFamily = MonoFont,
+                        FontSize = 9.8,
+                        Foreground = mutedBrush,
+                        Margin = new Thickness(2, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+
+                _poolsPanel.Children.Add(row);
+            }
+        }
+
         private void SyncWindowVisibilityAndPosition()
         {
             if (_isDragging || _isSnapAnimating) return;
@@ -4724,6 +5521,19 @@ namespace AntigravityQuotaCapsule
             if (Math.Abs(Top - targetTop) > 0.5) Top = targetTop;
         }
 
+        private double GetFullStyleNeededWidthDip()
+        {
+            string st = GetCurrentVisualStyle();
+            double baseEstimate = st == "glass" ? 345.0
+                : (st == "terminal" ? 312.0
+                : (st == "mechanical" ? 302.0 : 242.0));
+            if (_displayDensity == DisplayDensity.Full && !_isVerticalLayout && ActualWidth > 80.0)
+            {
+                return Math.Max(ActualWidth + 6.0, 160.0);
+            }
+            return baseEstimate;
+        }
+
         // 顶栏自适应引擎：通过 PrintWindow 纯净透视宿主顶栏（无胶囊自身干扰），
         // 规则极其纯粹：有不遮挡的完整态空间 -> 完整态；无完整态空间 -> 自动切换极简圆环+图标态！
         private void EvaluateHeaderSmartLayout(IntPtr hostHwnd, NativeMethods.RECT rectPx, HostClient client)
@@ -4811,7 +5621,8 @@ namespace AntigravityQuotaCapsule
             }
 
             int capWPx = (int)Math.Ceiling(capW * dpi);
-            int fullNeedPx = (int)Math.Ceiling(242.0 * dpi);
+            double fullNeedDip = GetFullStyleNeededWidthDip();
+            int fullNeedPx = (int)Math.Ceiling(fullNeedDip * dpi);
             int microNeedPx = (int)Math.Ceiling(74.0 * dpi);
             int padPx = (int)(16 * dpi);
             int safeLeftPx = isAtTopEdge ? (int)(110.0 * dpi) : (int)(20.0 * dpi);
@@ -4914,7 +5725,8 @@ namespace AntigravityQuotaCapsule
                     {
                         _lastDensityChangeUtc = now;
                         SetDisplayDensity(DisplayDensity.Full, animate: true);
-                        double newW = ActualWidth > 20 ? ActualWidth : 215.0;
+                        UpdateLayout();
+                        double newW = Math.Max(ActualWidth > 80 ? ActualWidth : 0.0, fullNeedDip);
                         int newWPx = (int)Math.Ceiling(newW * dpi);
                         int minL = localGap.Item1 + padPx;
                         int maxL = Math.Max(minL, localGap.Item2 - newWPx - padPx);
@@ -4941,8 +5753,9 @@ namespace AntigravityQuotaCapsule
                 {
                     _lastDensityChangeUtc = now;
                     SetDisplayDensity(DisplayDensity.Full, animate: true);
+                    UpdateLayout();
                 }
-                double newW = ActualWidth > 20 ? ActualWidth : 215.0;
+                double newW = Math.Max(ActualWidth > 80 ? ActualWidth : 0.0, fullNeedDip);
                 int newWPx = (int)Math.Ceiling(newW * dpi);
                 var chosen = fullGaps[_dodgeRng.Next(fullGaps.Count)];
                 int minL = chosen.Item1 + padPx;
@@ -6052,7 +6865,7 @@ namespace AntigravityQuotaCapsule
             if (e.ClickCount == 2)
             {
                 e.Handled = true;
-                SwitchVisualStyleAnimated(IsMechanicalStyle() ? "ghost" : "mechanical");
+                SwitchVisualStyleAnimated(GetNextVisualStyle());
                 return;
             }
             StopSnapAnimation();
@@ -6229,7 +7042,8 @@ namespace AntigravityQuotaCapsule
                     strength,
                     _latchedEdge != DockEdge.None,
                     GetPrimaryStatusAccentColor(),
-                    _isDarkTheme
+                    _isDarkTheme,
+                    GetCurrentVisualStyle()
                 );
             }
             else if (_activeSnapEdge != DockEdge.None)
@@ -6382,7 +7196,8 @@ namespace AntigravityQuotaCapsule
                         GetCapsuleVisualRect(targetLeft, targetTop),
                         primarySnap,
                         GetPrimaryStatusAccentColor(),
-                        _isDarkTheme
+                        _isDarkTheme,
+                        GetCurrentVisualStyle()
                     );
                 }
                 else
@@ -6428,7 +7243,8 @@ namespace AntigravityQuotaCapsule
                         GetCapsuleVisualRect(toLeft, toTop),
                         primaryEdge,
                         accent,
-                        _isDarkTheme
+                        _isDarkTheme,
+                        GetCurrentVisualStyle()
                     );
                     return;
                 }

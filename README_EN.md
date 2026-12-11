@@ -9,7 +9,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/imgold2023-dot/quota-capsule?style=flat-square&color=10b981)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
 [![Clients](https://img.shields.io/badge/Clients-Antigravity%20%26%20Codex-6366f1?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
-[![Size](https://img.shields.io/badge/Single%20Binary-~122%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
+[![Size](https://img.shields.io/badge/Single%20Binary-~135%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
 </div>
@@ -26,22 +26,24 @@ A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.j
 | :---: | :---: |
 | <img src="docs/assets/preview-en-hud-card.png" width="420" alt="Ghost HUD and Hover Reset Countdown Card" /> | <img src="docs/assets/preview-mechanical-and-micro.png" width="420" alt="Mechanical LED and Micro Vector Rings" /> |
 
-## Key Features (v2.8.0)
+## Key Features (v2.9.0)
 
-- **Three Craft-Focused Visual Modes**:
+- **Five Craft-Focused Visual Modes**:
   - **Ghost HUD (Default)**: Completely borderless and transparent, sampling host window luminance in real time to adapt text contrast automatically with true-color brand vector icons.
   - **Mechanical LED**: Inspired by Teenage Engineering & Braun — matte metallic badge, 8-segment micro LED bars, and crisp monospaced readouts.
-  - **Micro Rings**: Ultra-compact 22×22 px anti-aliased progress rings with centered 11×11 px vector brand marks (Gemini, Claude, Codex) for tight title bars.
-  - Switch smoothly via **double-click** or **right-click → Appearance ›** with fluid transition animations.
-- **0.4s Hover "Reset Countdown" Micro-Card**:
-  - Zero clutter at rest; gently hover for 0.4s to reveal a sleek, click-through dropdown card showing exact primary & weekly pool reset countdowns (e.g., `Resets in 3h 9m`, `Weekly 68% · Resets in 6d 1h`) and last sync time.
+  - **Liquid Glass**: Translucent frosted pill with diagonal specular border and violet-to-emerald fluid gradient bars.
+  - **Retro Terminal**: Crisp CRT micro-border with monospaced phosphor ASCII energy bars `[██████░░] 82%`.
+  - **Micro Rings**: Ultra-compact 22×22 px anti-aliased progress rings with centered 11×11 px vector brand marks for tight title bars.
+  - Cycle skins smoothly via **double-click** or pick directly from **right-click → Appearance ›**.
+- **0.4s Hover "Reset Countdown & Burn Rate" Micro-Card**:
+  - Zero clutter at rest; gently hover for 0.4s to reveal a sleek, click-through dropdown card showing exact primary & weekly pool reset countdowns, last sync time, and real-time **burn-rate depletion forecasts** (highlighting in warm amber if your current pace will deplete before the next reset).
 - **Subtle Low-Quota Breathing Glow (< 20%)**:
-  - When any model pool drops below **20%**, Ghost HUD, Mechanical LED, and Micro Rings all emit a restrained warm-red breathing glow — noticeable in your peripheral vision without popups or interruptions.
-- **Full-Screen 2D Smart Avoidance & Auto-Compaction**:
-  - Uses `PrintWindow` clean host capture and pixel-gradient detection to stay clear of tabs and tiny toolbar icons (`⋮`).
-  - Automatically compacts into **Micro Rings** when available space shrinks below the full capsule width, and expands smoothly **in place** once space reopens — no jarring cross-screen jumps.
-- **Feather-Light Magnetic Docking & Aurora Edge Glow**:
-  - Dragging near any window edge illuminates a feathered aurora ribbon and edge halo on a dedicated transparent overlay, with elastic sub-pixel snap-lock.
+  - When any model pool drops below **20%**, all visual modes emit a restrained warm-red breathing glow — noticeable in your peripheral vision without popups or interruptions.
+- **Full-Screen 2D Smart Avoidance & Dynamic Width Adaptation**:
+  - Uses `PrintWindow` clean host capture and per-skin dynamic width measurement to stay clear of tabs and tiny toolbar icons (`⋮`).
+  - Automatically compacts into **Micro Rings** when available space shrinks below the active skin's full width, and expands smoothly **in place** once space reopens.
+- **Skin-Matched Magnetic Docking Animations & Vertical Side-Lock**:
+  - Each visual skin has its own bespoke edge docking guide & snap shimmer (Ghost feathered aurora / Mechanical 11-LED caliper array / Glass prismatic dispersion wave / Terminal CRT laser brackets).
   - Docking to the left or right edge automatically switches to a compact vertical stack and stays locked vertically until docked back to the top or bottom.
 - **Official Real-Time Sync & Automatic Lifecycle**:
   - **Antigravity**: Syncs every 20s via official `agy usage --json` using your existing local credentials.

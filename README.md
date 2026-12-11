@@ -9,7 +9,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/imgold2023-dot/quota-capsule?style=flat-square&color=10b981)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
 [![Clients](https://img.shields.io/badge/Clients-Antigravity%20%26%20Codex-6366f1?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
-[![Size](https://img.shields.io/badge/Single%20Binary-~122%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
+[![Size](https://img.shields.io/badge/Single%20Binary-~135%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
 </div>
@@ -26,22 +26,24 @@
 | :---: | :---: |
 | <img src="docs/assets/preview-zh-hud-card.png" width="420" alt="Ghost HUD 与悬停倒计时微卡" /> | <img src="docs/assets/preview-mechanical-and-micro.png" width="420" alt="Mechanical LED 与极微品牌圆环" /> |
 
-## 核心特性（v2.8.0）
+## 核心特性（v2.9.0）
 
-- **三套高颜值形态，随空间与审美自由切换**：
+- **五种高颜值形态，随空间与审美自由切换**：
   - **无界融屏（Ghost HUD，默认）**：平时透明无边框直接融进宿主顶栏，实时像素采样自动适配深浅底色与字色；品牌原色矢量图标，零视觉噪音。
   - **精密刻度（Mechanical LED）**：Teenage Engineering / Braun 工业设计语言，哑光铭牌 + 8 格分段式微型 LED 能量柱 + 等宽工业数字。
-  - **极微圆环（Micro Rings）**：仅保留 22×22 px 等大抗锯齿进度圆环与 11×11 px 居中纯矢量品牌图标（Gemini 蓝紫四芒星 / Claude 陶土橙星芒 / Codex 菱形徽标），极致节省顶栏空间。
-  - 支持**左键双击**或**右键「外观风格 ›」二级菜单**带平滑动画切换。
-- **悬停 0.4s「满血重置倒计时」微卡**：
-  - 平时零打扰；鼠标轻停 0.4 秒即在下方柔和滑出微型卡片，展示各模型主池与周池的精确重置倒计时（如 `3h 9m 后恢复`、`周池剩余 68% · 6天 1h 后恢复`）及最近同步时间，底层鼠标穿透不挡操作。
+  - **液态玻璃（Liquid Glass）**：全圆角半透明高光描边磨砂胶囊 + 蓝紫到翡翠流体渐变能量条，深浅主题自适应。
+  - **极客终端（Retro Terminal）**：深邃 CRT 微边框 + 等宽磷光 ASCII 能量条 `[██████░░] 82%`，极客感拉满。
+  - **极微圆环（Micro Rings）**：仅保留 22×22 px 等大抗锯齿进度圆环与 11×11 px 居中纯矢量品牌图标，极致节省顶栏空间。
+  - 支持**左键双击**在 4 套皮肤间丝滑循环切换，或通过**右键「外观风格 ›」二级菜单**直接点选。
+- **悬停 0.4s「满血重置倒计时 & 消耗速度预测」微卡**：
+  - 平时零打扰；鼠标轻停 0.4 秒即在下方柔和滑出微型卡片，展示各模型主池与周池的精确重置倒计时、最近同步时间，以及基于近 30 分钟实时斜率计算的**见底速度预测（Burn Rate）**——若按当前速度将在下次重置前提前耗尽，自动高亮琥珀色提醒。
 - **低额度温和呼吸微光提醒**：
-  - 当任意模型池剩余额度跌破 **20%** 时，在 Ghost / Mechanical / Micro 三套形态下自动启用克制的暖红正弦呼吸微光——不弹窗、不打断编码思路，余光一眼即察觉。
-- **全屏 2D 纯净透视自动避让 + 自动缩放**：
-  - 通过 `PrintWindow` 纯净透视宿主界面（不含胶囊自身），结合局部像素梯度检测精准避开标签页与 `⋮` 按钮；
+  - 当任意模型池剩余额度跌破 **20%** 时，在全部视觉形态下自动启用克制的暖红正弦呼吸微光——不弹窗、不打断编码思路，余光一眼即察觉。
+- **全屏 2D 纯净透视自动避让 + 动态宽度自适配**：
+  - 通过 `PrintWindow` 纯净透视宿主界面（不含胶囊自身），按当前皮肤真实宽度精准避开标签页与 `⋮` 按钮；
   - 当所处区域连续空白被窗口压缩到放不下完整态时，自动切换为**极微圆环**形态（并与右键菜单勾选状态实时联动）；空间恢复宽敞后**原地舒展**不突兀跨区跳跃；满栏无空位时自动浮现同色防重影底板。
-- **轻盈磁吸滑轨 + 极光边缘光影 + 侧边竖排锁定**：
-  - 拖拽贴近窗口四边时，独立透明覆盖层泛起柔和的五段羽化极光丝带与半月漫反射光晕，松手弹性落锁；
+- **轻盈磁吸滑轨 + 皮肤专属边缘吸附光影 + 侧边竖排锁定**：
+  - 4 套皮肤分别配备专属的边缘吸附引导与落锁闪耀动画（Ghost 羽化极光丝带 / Mechanical 11 颗 LED 游标灯阵 / Glass 三色棱镜色散光波 / Terminal CRT 磷光激光括号）；
   - 吸附左右侧边缘自动切换为紧凑上下结构并保持锁定，仅在主动吸附顶部或底部时恢复横排。
 - **双端官方实时通道 & 联动启停**：
   - **Antigravity 端**：每 20 秒后台调用官方 `agy usage --json`（直接复用本机凭据，无过期旧缓存误闪）。

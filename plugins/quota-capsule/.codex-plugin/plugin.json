@@ -1,6 +1,6 @@
 {
   "name": "quota-capsule",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "Minimal native Windows floating quota HUD for Codex and Antigravity. Automatically attaches to the active client header, syncs real-time remaining quotas, supports animated switching between Ghost HUD and Mechanical LED themes, and stays completely out of the way when switching apps.",
   "author": {
     "name": "imgold2023-dot",
