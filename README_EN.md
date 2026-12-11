@@ -18,6 +18,10 @@ A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.j
 
 ## Visual Preview
 
+<p align="center">
+  <img src="docs/assets/demo-v2.8.gif" width="640" alt="Quota Capsule v2.8.0 Live Demo: Ghost HUD, Hover Countdown Card, Mechanical LED & Micro Rings" />
+</p>
+
 | Borderless Ghost HUD + Hover Reset Countdown Card | Mechanical LED & Micro Vector Rings |
 | :---: | :---: |
 | <img src="docs/assets/preview-en-hud-card.png" width="420" alt="Ghost HUD and Hover Reset Countdown Card" /> | <img src="docs/assets/preview-mechanical-and-micro.png" width="420" alt="Mechanical LED and Micro Vector Rings" /> |
@@ -62,10 +66,16 @@ codex plugin marketplace add imgold2023-dot/quota-capsule
 codex plugin add quota-capsule@quota-capsule
 ```
 
-### Option 3: Portable Single Binary (Fastest Try)
+### Option 3: Install via Scoop
+```powershell
+scoop bucket add quota-capsule https://github.com/imgold2023-dot/quota-capsule
+scoop install quota-capsule/quota-capsule
+```
+
+### Option 4: Portable Single Binary (Fastest Try)
 Download **`QuotaCapsule.exe`** (~122 KB) from [Releases](https://github.com/imgold2023-dot/quota-capsule/releases/latest) and double-click to run (includes silent auto-updates).
 
-### Option 4: Local One-Click Setup (Both Clients)
+### Option 5: Local One-Click Setup (Both Clients)
 Download and extract the repo ZIP, then run:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1

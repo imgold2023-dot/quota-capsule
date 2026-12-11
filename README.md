@@ -18,6 +18,10 @@
 
 ## 视觉预览
 
+<p align="center">
+  <img src="docs/assets/demo-v2.8.gif" width="640" alt="Quota Capsule v2.8.0 动态演示：Ghost HUD、悬停倒计时微卡、Mechanical LED 与极微品牌圆环" />
+</p>
+
 | 无界融屏（Ghost HUD）+ 悬停满血倒计时微卡 | 精密刻度（Mechanical LED）& 极微品牌圆环（Micro Rings） |
 | :---: | :---: |
 | <img src="docs/assets/preview-zh-hud-card.png" width="420" alt="Ghost HUD 与悬停倒计时微卡" /> | <img src="docs/assets/preview-mechanical-and-micro.png" width="420" alt="Mechanical LED 与极微品牌圆环" /> |
@@ -62,10 +66,16 @@ codex plugin marketplace add imgold2023-dot/quota-capsule
 codex plugin add quota-capsule@quota-capsule
 ```
 
-### 方式三：绿色单文件免安装试用（最快体验）
+### 方式三：通过 Scoop 包管理器一键安装
+```powershell
+scoop bucket add quota-capsule https://github.com/imgold2023-dot/quota-capsule
+scoop install quota-capsule/quota-capsule
+```
+
+### 方式四：绿色单文件免安装试用（最快体验）
 直接从 [Releases](https://github.com/imgold2023-dot/quota-capsule/releases/latest) 下载 **`QuotaCapsule.exe`**（约 122 KB），双击即可运行，支持后台无感自动更新。
 
-### 方式四：本地脚本一键配置双端联动
+### 方式五：本地脚本一键配置双端联动
 下载仓库 ZIP 解压后直接双击 **`一键安装.bat`**（或在终端运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`）：
 - 自动检测并按需安装官方 `agy` CLI；
 - 自动配置 Antigravity 与 Codex 联动启停；
