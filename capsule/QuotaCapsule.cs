@@ -75,7 +75,15 @@ namespace AntigravityQuotaCapsule
     {
         None,
         Antigravity,
-        Codex
+        Codex,
+        ClaudeCode,
+        Copilot
+    }
+
+    public static class MockSandboxConfig
+    {
+        public static HostClient MockHost = HostClient.None;
+        public static string MockDataPath = null;
     }
 
     [DataContract]
@@ -545,6 +553,30 @@ namespace AntigravityQuotaCapsule
         [DataMember(Name = "codexDockEdge")]
         public string CodexDockEdgeName { get; set; }
 
+        [DataMember(Name = "claudeOffsetFromRight")]
+        public double ClaudeOffsetFromRight { get; set; }
+
+        [DataMember(Name = "claudeOffsetFromTop")]
+        public double ClaudeOffsetFromTop { get; set; }
+
+        [DataMember(Name = "hasClaudeOffset")]
+        public bool HasClaudeOffset { get; set; }
+
+        [DataMember(Name = "claudeDockEdge")]
+        public string ClaudeDockEdgeName { get; set; }
+
+        [DataMember(Name = "copilotOffsetFromRight")]
+        public double CopilotOffsetFromRight { get; set; }
+
+        [DataMember(Name = "copilotOffsetFromTop")]
+        public double CopilotOffsetFromTop { get; set; }
+
+        [DataMember(Name = "hasCopilotOffset")]
+        public bool HasCopilotOffset { get; set; }
+
+        [DataMember(Name = "copilotDockEdge")]
+        public string CopilotDockEdgeName { get; set; }
+
         [DataMember(Name = "forceMicroMode")]
         public bool ForceMicroMode { get; set; }
 
@@ -615,6 +647,23 @@ namespace AntigravityQuotaCapsule
 
         [DllImport("user32.dll")]
         public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        public static string ReadWindowTitle(IntPtr hWnd)
+        {
+            try
+            {
+                var sb = new StringBuilder(256);
+                int len = GetWindowText(hWnd, sb, sb.Capacity);
+                return len > 0 ? sb.ToString() : "";
+            }
+            catch
+            {
+                return "";
+            }
+        }
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -1813,6 +1862,470 @@ namespace AntigravityQuotaCapsule
         }
     }
 
+    // 通过 Anthropic Claude Code 官方本地 OAuth 凭据实时查询 5h / 7d 剩余额度
+    public sealed class ClaudeCodeLiveClient
+    {
+        private const string UsageUrl = "https://api.anthropic.com/api/oauth/usage";
+
+        public QuotaSnapshot QueryLiveSnapshot()
+        {
+            if (MockSandboxConfig.MockHost == HostClient.ClaudeCode && !string.IsNullOrEmpty(MockSandboxConfig.MockDataPath))
+            {
+                try
+                {
+                    if (File.Exists(MockSandboxConfig.MockDataPath))
+                    {
+                        string mockRaw = File.ReadAllText(MockSandboxConfig.MockDataPath, Encoding.UTF8);
+                        return ParseUsageJson(mockRaw);
+                    }
+                }
+                catch { }
+            }
+
+            string token = ReadLocalOAuthToken();
+            if (string.IsNullOrEmpty(token))
+            {
+                return new QuotaSnapshot { Ok = false, Error = "CLAUDE_AUTH_REQUIRED" };
+            }
+
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
+                var req = (HttpWebRequest)WebRequest.Create(UsageUrl);
+                req.Method = "GET";
+                req.Timeout = 8000;
+                req.ReadWriteTimeout = 8000;
+                req.UserAgent = "QuotaCapsule/" + UpdateChecker.CurrentVersion;
+                req.Accept = "application/json";
+                req.Headers.Add("Authorization", "Bearer " + token);
+                req.Headers.Add("anthropic-beta", "oauth-2025-04-20");
+
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    return ParseUsageJson(reader.ReadToEnd());
+                }
+            }
+            catch (WebException wex)
+            {
+                var hresp = wex.Response as HttpWebResponse;
+                if (hresp != null && (hresp.StatusCode == HttpStatusCode.Unauthorized || hresp.StatusCode == HttpStatusCode.Forbidden))
+                {
+                    return new QuotaSnapshot { Ok = false, Error = "CLAUDE_AUTH_REQUIRED" };
+                }
+                return new QuotaSnapshot { Ok = false, Error = "CLAUDE_NET_ERROR" };
+            }
+            catch
+            {
+                return new QuotaSnapshot { Ok = false, Error = "CLAUDE_NET_ERROR" };
+            }
+        }
+
+        private static string ReadLocalOAuthToken()
+        {
+            try
+            {
+                string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string credPath = System.IO.Path.Combine(profile, ".claude", ".credentials.json");
+                if (!File.Exists(credPath)) return null;
+                string json = File.ReadAllText(credPath, Encoding.UTF8);
+                return ExtractJsonStringValue(json, "accessToken");
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static QuotaSnapshot ParseUsageJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return new QuotaSnapshot { Ok = false, Error = "CLAUDE_EMPTY" };
+            }
+            if (json.IndexOf("CLAUDE_AUTH_REQUIRED", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return new QuotaSnapshot { Ok = false, Error = "CLAUDE_AUTH_REQUIRED" };
+            }
+
+            string fiveBlock = ExtractJsonObjectBlock(json, "five_hour");
+            string sevenBlock = ExtractJsonObjectBlock(json, "seven_day");
+
+            double fiveUtil;
+            bool hasFive = TryExtractJsonNumber(fiveBlock, "utilization", out fiveUtil);
+            double sevenUtil;
+            bool hasSeven = TryExtractJsonNumber(sevenBlock, "utilization", out sevenUtil);
+
+            if (!hasFive && !hasSeven)
+            {
+                return new QuotaSnapshot { Ok = false, Error = "CLAUDE_PARSE_EMPTY" };
+            }
+
+            int primaryRem = hasFive
+                ? ClampPercent(100.0 - fiveUtil)
+                : ClampPercent(100.0 - sevenUtil);
+            string primaryReset = hasFive
+                ? ExtractJsonStringValue(fiveBlock, "resets_at")
+                : ExtractJsonStringValue(sevenBlock, "resets_at");
+
+            string secNote = null;
+            string secReset = null;
+            if (hasFive && hasSeven)
+            {
+                int weekRem = ClampPercent(100.0 - sevenUtil);
+                secNote = "/" + weekRem + "%";
+                secReset = ExtractJsonStringValue(sevenBlock, "resets_at");
+            }
+
+            string status = primaryRem <= 15 ? "critical" : (primaryRem <= 35 ? "warning" : "ok");
+            var pool = new QuotaPool
+            {
+                Id = "claude_code",
+                Name = "Claude",
+                Subtitle = hasFive ? "5h" : "7d",
+                RemainingPercent = primaryRem,
+                SecondaryNote = secNote,
+                Status = status,
+                ResetAtIso = primaryReset,
+                SecondaryResetAtIso = secReset
+            };
+
+            return new QuotaSnapshot
+            {
+                Ok = true,
+                FetchedAt = DateTime.UtcNow.ToString("o"),
+                Pools = new List<QuotaPool> { pool }
+            };
+        }
+
+        internal static int ClampPercent(double val)
+        {
+            int r = (int)Math.Round(val);
+            if (r < 0) return 0;
+            if (r > 100) return 100;
+            return r;
+        }
+
+        internal static string ExtractJsonObjectBlock(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return null;
+            string needle = "\"" + key + "\"";
+            int idx = json.IndexOf(needle, StringComparison.Ordinal);
+            if (idx < 0) return null;
+            int braceStart = json.IndexOf('{', idx + needle.Length);
+            if (braceStart < 0) return null;
+            int depth = 0;
+            bool inStr = false;
+            for (int i = braceStart; i < json.Length; i++)
+            {
+                char ch = json[i];
+                if (inStr)
+                {
+                    if (ch == '\\') { i++; continue; }
+                    if (ch == '"') inStr = false;
+                    continue;
+                }
+                if (ch == '"') { inStr = true; continue; }
+                if (ch == '{') depth++;
+                else if (ch == '}')
+                {
+                    depth--;
+                    if (depth == 0) return json.Substring(braceStart, i - braceStart + 1);
+                }
+            }
+            return null;
+        }
+
+        internal static string ExtractJsonStringValue(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return null;
+            string needle = "\"" + key + "\"";
+            int idx = json.IndexOf(needle, StringComparison.Ordinal);
+            if (idx < 0) return null;
+            int colon = json.IndexOf(':', idx + needle.Length);
+            if (colon < 0) return null;
+            int i = colon + 1;
+            while (i < json.Length && char.IsWhiteSpace(json[i])) i++;
+            if (i >= json.Length || json[i] != '"') return null;
+            i++;
+            var sb = new StringBuilder();
+            while (i < json.Length)
+            {
+                char ch = json[i];
+                if (ch == '\\' && i + 1 < json.Length)
+                {
+                    sb.Append(json[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                if (ch == '"') return sb.ToString();
+                sb.Append(ch);
+                i++;
+            }
+            return null;
+        }
+
+        internal static bool TryExtractJsonNumber(string json, string key, out double value)
+        {
+            value = 0.0;
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return false;
+            string needle = "\"" + key + "\"";
+            int idx = json.IndexOf(needle, StringComparison.Ordinal);
+            if (idx < 0) return false;
+            int colon = json.IndexOf(':', idx + needle.Length);
+            if (colon < 0) return false;
+            int i = colon + 1;
+            while (i < json.Length && char.IsWhiteSpace(json[i])) i++;
+            int start = i;
+            while (i < json.Length && (char.IsDigit(json[i]) || json[i] == '.' || json[i] == '-')) i++;
+            if (i <= start) return false;
+            string raw = json.Substring(start, i - start);
+            return double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out value);
+        }
+
+        internal static bool ExtractJsonBool(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return false;
+            string needle = "\"" + key + "\"";
+            int idx = json.IndexOf(needle, StringComparison.Ordinal);
+            if (idx < 0) return false;
+            int colon = json.IndexOf(':', idx + needle.Length);
+            if (colon < 0) return false;
+            int i = colon + 1;
+            while (i < json.Length && char.IsWhiteSpace(json[i])) i++;
+            return i + 4 <= json.Length && string.Compare(json, i, "true", 0, 4, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+    }
+
+    // 通过本机 gh CLI / Copilot OAuth 凭据查询 GitHub Copilot Premium Requests 剩余额度
+    public sealed class CopilotLiveClient
+    {
+        private const string CopilotUserUrl = "https://api.github.com/copilot_internal/user";
+        private string _cachedToken = null;
+        private DateTime _cachedTokenUtc = DateTime.MinValue;
+
+        public QuotaSnapshot QueryLiveSnapshot()
+        {
+            if (MockSandboxConfig.MockHost == HostClient.Copilot && !string.IsNullOrEmpty(MockSandboxConfig.MockDataPath))
+            {
+                try
+                {
+                    if (File.Exists(MockSandboxConfig.MockDataPath))
+                    {
+                        string mockRaw = File.ReadAllText(MockSandboxConfig.MockDataPath, Encoding.UTF8);
+                        return ParseCopilotUserJson(mockRaw);
+                    }
+                }
+                catch { }
+            }
+
+            string token = ResolveGitHubToken();
+            if (string.IsNullOrEmpty(token))
+            {
+                return new QuotaSnapshot { Ok = false, Error = "COPILOT_AUTH_REQUIRED" };
+            }
+
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
+                var req = (HttpWebRequest)WebRequest.Create(CopilotUserUrl);
+                req.Method = "GET";
+                req.Timeout = 8000;
+                req.ReadWriteTimeout = 8000;
+                req.UserAgent = "QuotaCapsule/" + UpdateChecker.CurrentVersion;
+                req.Accept = "application/json";
+                req.Headers.Add("Authorization", "token " + token);
+
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    return ParseCopilotUserJson(reader.ReadToEnd());
+                }
+            }
+            catch (WebException wex)
+            {
+                var hresp = wex.Response as HttpWebResponse;
+                if (hresp != null && (hresp.StatusCode == HttpStatusCode.Unauthorized || hresp.StatusCode == HttpStatusCode.Forbidden))
+                {
+                    _cachedToken = null;
+                    return new QuotaSnapshot { Ok = false, Error = "COPILOT_AUTH_REQUIRED" };
+                }
+                return new QuotaSnapshot { Ok = false, Error = "COPILOT_NET_ERROR" };
+            }
+            catch
+            {
+                return new QuotaSnapshot { Ok = false, Error = "COPILOT_NET_ERROR" };
+            }
+        }
+
+        private string ResolveGitHubToken()
+        {
+            if (!string.IsNullOrEmpty(_cachedToken) && (DateTime.UtcNow - _cachedTokenUtc).TotalMinutes < 15)
+            {
+                return _cachedToken;
+            }
+
+            // 1) 优先读取本地 github-copilot/apps.json
+            try
+            {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string appsPath = System.IO.Path.Combine(localApp, "github-copilot", "apps.json");
+                if (File.Exists(appsPath))
+                {
+                    string raw = File.ReadAllText(appsPath, Encoding.UTF8);
+                    string tok = ClaudeCodeLiveClient.ExtractJsonStringValue(raw, "oauth_token");
+                    if (!string.IsNullOrEmpty(tok))
+                    {
+                        _cachedToken = tok;
+                        _cachedTokenUtc = DateTime.UtcNow;
+                        return tok;
+                    }
+                }
+            }
+            catch { }
+
+            // 2) 回退：静默复用本机 gh auth token
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "gh",
+                    Arguments = "auth token",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    StandardOutputEncoding = Encoding.UTF8
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p != null)
+                    {
+                        string stdout = p.StandardOutput.ReadToEnd();
+                        p.WaitForExit(3000);
+                        if (p.ExitCode == 0 && !string.IsNullOrWhiteSpace(stdout))
+                        {
+                            _cachedToken = stdout.Trim();
+                            _cachedTokenUtc = DateTime.UtcNow;
+                            return _cachedToken;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
+        public static QuotaSnapshot ParseCopilotUserJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return new QuotaSnapshot { Ok = false, Error = "COPILOT_EMPTY" };
+            }
+            if (json.IndexOf("COPILOT_AUTH_REQUIRED", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return new QuotaSnapshot { Ok = false, Error = "COPILOT_AUTH_REQUIRED" };
+            }
+
+            string resetDate = ClaudeCodeLiveClient.ExtractJsonStringValue(json, "quota_reset_date_utc");
+            if (string.IsNullOrEmpty(resetDate))
+            {
+                resetDate = ClaudeCodeLiveClient.ExtractJsonStringValue(json, "quota_reset_date");
+            }
+
+            string premBlock = ClaudeCodeLiveClient.ExtractJsonObjectBlock(json, "premium_interactions");
+            string chatBlock = ClaudeCodeLiveClient.ExtractJsonObjectBlock(json, "chat");
+            string compBlock = ClaudeCodeLiveClient.ExtractJsonObjectBlock(json, "completions");
+
+            var pools = new List<QuotaPool>();
+            bool premHasQuota = false;
+            if (!string.IsNullOrEmpty(premBlock))
+            {
+                bool unlimited = ClaudeCodeLiveClient.ExtractJsonBool(premBlock, "unlimited");
+                bool explicitlyNoQuota = premBlock.IndexOf("\"has_quota\"", StringComparison.Ordinal) >= 0 &&
+                                         !ClaudeCodeLiveClient.ExtractJsonBool(premBlock, "has_quota");
+                double entitlement;
+                bool hasEnt = ClaudeCodeLiveClient.TryExtractJsonNumber(premBlock, "entitlement", out entitlement);
+                premHasQuota = unlimited || (!explicitlyNoQuota && (!hasEnt || entitlement > 0.0));
+                if (premHasQuota)
+                {
+                    double pctRem;
+                    int rem = unlimited
+                        ? 100
+                        : (ClaudeCodeLiveClient.TryExtractJsonNumber(premBlock, "percent_remaining", out pctRem)
+                            ? ClaudeCodeLiveClient.ClampPercent(pctRem)
+                            : 100);
+                    string status = rem <= 15 ? "critical" : (rem <= 35 ? "warning" : "ok");
+                    pools.Add(new QuotaPool
+                    {
+                        Id = "copilot_premium",
+                        Name = "Copilot",
+                        Subtitle = unlimited ? "Unlimited" : "Premium",
+                        RemainingPercent = rem,
+                        Status = status,
+                        ResetAtIso = resetDate
+                    });
+                }
+            }
+
+            if (!string.IsNullOrEmpty(chatBlock) && !ClaudeCodeLiveClient.ExtractJsonBool(chatBlock, "unlimited"))
+            {
+                bool chatNoQuota = chatBlock.IndexOf("\"has_quota\"", StringComparison.Ordinal) >= 0 &&
+                                   !ClaudeCodeLiveClient.ExtractJsonBool(chatBlock, "has_quota");
+                double chatRem;
+                if (!chatNoQuota && ClaudeCodeLiveClient.TryExtractJsonNumber(chatBlock, "percent_remaining", out chatRem))
+                {
+                    int rem = ClaudeCodeLiveClient.ClampPercent(chatRem);
+                    string status = rem <= 15 ? "critical" : (rem <= 35 ? "warning" : "ok");
+                    pools.Add(new QuotaPool
+                    {
+                        Id = "copilot_chat",
+                        Name = premHasQuota ? "Chat" : "Copilot",
+                        Subtitle = "Chat",
+                        RemainingPercent = rem,
+                        Status = status,
+                        ResetAtIso = resetDate
+                    });
+                }
+            }
+
+            if (!premHasQuota && !string.IsNullOrEmpty(compBlock) && !ClaudeCodeLiveClient.ExtractJsonBool(compBlock, "unlimited"))
+            {
+                bool compNoQuota = compBlock.IndexOf("\"has_quota\"", StringComparison.Ordinal) >= 0 &&
+                                   !ClaudeCodeLiveClient.ExtractJsonBool(compBlock, "has_quota");
+                double compRem;
+                if (!compNoQuota && ClaudeCodeLiveClient.TryExtractJsonNumber(compBlock, "percent_remaining", out compRem))
+                {
+                    int rem = ClaudeCodeLiveClient.ClampPercent(compRem);
+                    string status = rem <= 15 ? "critical" : (rem <= 35 ? "warning" : "ok");
+                    pools.Add(new QuotaPool
+                    {
+                        Id = "copilot_completions",
+                        Name = "Inline",
+                        Subtitle = "Completions",
+                        RemainingPercent = rem,
+                        Status = status,
+                        ResetAtIso = resetDate
+                    });
+                }
+            }
+
+            if (pools.Count == 0)
+            {
+                return new QuotaSnapshot { Ok = false, Error = "COPILOT_NO_QUOTA" };
+            }
+
+            return new QuotaSnapshot
+            {
+                Ok = true,
+                FetchedAt = DateTime.UtcNow.ToString("o"),
+                Pools = pools
+            };
+        }
+    }
+
     public enum DockEdge
     {
         None,
@@ -2450,6 +2963,12 @@ namespace AntigravityQuotaCapsule
 
         private volatile QuotaSnapshot _antigravitySnapshot;
         private volatile QuotaSnapshot _codexSnapshot;
+        private volatile QuotaSnapshot _claudeSnapshot;
+        private volatile QuotaSnapshot _copilotSnapshot;
+        private DateTime _lastVsCodeExtScanUtc = DateTime.MinValue;
+        private bool _vsCodeHasCodexExt = false;
+        private bool _vsCodeHasClaudeExt = false;
+        private bool _vsCodeHasCopilotExt = false;
         private struct BurnSample
         {
             public DateTime Utc;
@@ -2498,11 +3017,17 @@ namespace AntigravityQuotaCapsule
 
         private readonly AntigravityLiveClient _agLiveClient = new AntigravityLiveClient();
         private readonly CodexLiveClient _codexLiveClient = new CodexLiveClient();
+        private readonly ClaudeCodeLiveClient _claudeLiveClient = new ClaudeCodeLiveClient();
+        private readonly CopilotLiveClient _copilotLiveClient = new CopilotLiveClient();
         private readonly AutoResetEvent _agPollSignal = new AutoResetEvent(false);
         private readonly AutoResetEvent _codexPollSignal = new AutoResetEvent(false);
+        private readonly AutoResetEvent _claudePollSignal = new AutoResetEvent(false);
+        private readonly AutoResetEvent _copilotPollSignal = new AutoResetEvent(false);
         private volatile bool _stopBackground = false;
         private DateTime _lastAgPollUtc = DateTime.MinValue;
         private DateTime _lastCodexPollUtc = DateTime.MinValue;
+        private DateTime _lastClaudePollUtc = DateTime.MinValue;
+        private DateTime _lastCopilotPollUtc = DateTime.MinValue;
 
         private readonly DispatcherTimer _windowTrackTimer;
         private readonly DispatcherTimer _housekeepingTimer;
@@ -2546,6 +3071,8 @@ namespace AntigravityQuotaCapsule
             RenderPools(force: true);
             StartAntigravityLivePollingThread();
             StartCodexLivePollingThread();
+            StartClaudeCodeLivePollingThread();
+            StartCopilotLivePollingThread();
             StartBackgroundUpdateCheckThread();
 
             _windowTrackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
@@ -2625,7 +3152,7 @@ namespace AntigravityQuotaCapsule
             {
                 while (!_stopBackground)
                 {
-                    if (IsCodexRunning())
+                    if (IsCodexRunning() || (_activeClient == HostClient.Copilot && HasVsCodeCodexExtension()))
                     {
                         QuotaSnapshot snap = _codexLiveClient.QueryLiveSnapshot();
                         if (snap != null && (snap.Ok || _codexSnapshot == null))
@@ -2647,6 +3174,178 @@ namespace AntigravityQuotaCapsule
             {
                 IsBackground = true,
                 Name = "CodexLiveQuotaPoller"
+            };
+            thread.Start();
+        }
+
+        private void RefreshVsCodeInstalledExtensions()
+        {
+            if ((DateTime.UtcNow - _lastVsCodeExtScanUtc).TotalSeconds < 60) return;
+            _lastVsCodeExtScanUtc = DateTime.UtcNow;
+            bool hasCodex = false;
+            bool hasClaude = false;
+            bool hasCopilot = false;
+            try
+            {
+                string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string[] dirs = new string[]
+                {
+                    System.IO.Path.Combine(profile, ".vscode", "extensions"),
+                    System.IO.Path.Combine(profile, ".vscode-insiders", "extensions")
+                };
+                foreach (string d in dirs)
+                {
+                    if (!Directory.Exists(d)) continue;
+                    foreach (string sub in Directory.GetDirectories(d))
+                    {
+                        string name = System.IO.Path.GetFileName(sub) ?? "";
+                        if (name.IndexOf("openai.chatgpt", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("openai.codex", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            hasCodex = true;
+                        }
+                        else if (name.IndexOf("anthropic.claude", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            hasClaude = true;
+                        }
+                        else if (name.IndexOf("github.copilot", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            hasCopilot = true;
+                        }
+                    }
+                }
+            }
+            catch { }
+            _vsCodeHasCodexExt = hasCodex;
+            _vsCodeHasClaudeExt = hasClaude;
+            _vsCodeHasCopilotExt = hasCopilot;
+        }
+
+        private bool HasVsCodeCodexExtension()
+        {
+            RefreshVsCodeInstalledExtensions();
+            return _vsCodeHasCodexExt;
+        }
+
+        private QuotaSnapshot BuildVsCodeCombinedSnapshot()
+        {
+            // Mock 沙盒模式下保持纯粹 Copilot 快照，避免受本机扩展影响单元测试
+            if (MockSandboxConfig.MockHost == HostClient.Copilot)
+            {
+                return _copilotSnapshot;
+            }
+
+            RefreshVsCodeInstalledExtensions();
+            var merged = new List<QuotaPool>();
+
+            QuotaSnapshot codexSnap = _codexSnapshot;
+            if (_vsCodeHasCodexExt && codexSnap != null && codexSnap.Ok && codexSnap.Pools != null && codexSnap.Pools.Count > 0)
+            {
+                merged.Add(codexSnap.Pools[0]);
+            }
+
+            QuotaSnapshot claudeSnap = _claudeSnapshot;
+            if (_vsCodeHasClaudeExt && claudeSnap != null && claudeSnap.Ok && claudeSnap.Pools != null && claudeSnap.Pools.Count > 0)
+            {
+                merged.Add(claudeSnap.Pools[0]);
+            }
+
+            QuotaSnapshot copSnap = _copilotSnapshot;
+            bool includeCopilot = _vsCodeHasCopilotExt || merged.Count == 0;
+            if (includeCopilot && copSnap != null && copSnap.Ok && copSnap.Pools != null && copSnap.Pools.Count > 0)
+            {
+                if (merged.Count > 0)
+                {
+                    // 已有 Codex / Claude 时仅保留 Copilot 主池，保持顶栏紧凑清爽
+                    merged.Add(copSnap.Pools[0]);
+                }
+                else
+                {
+                    for (int i = 0; i < copSnap.Pools.Count; i++) merged.Add(copSnap.Pools[i]);
+                }
+            }
+
+            if (merged.Count > 0)
+            {
+                return new QuotaSnapshot
+                {
+                    Ok = true,
+                    FetchedAt = (copSnap != null && !string.IsNullOrEmpty(copSnap.FetchedAt))
+                        ? copSnap.FetchedAt
+                        : (codexSnap != null ? codexSnap.FetchedAt : DateTime.UtcNow.ToString("o")),
+                    Pools = merged
+                };
+            }
+
+            return copSnap ?? codexSnap;
+        }
+
+        private QuotaSnapshot GetSnapshotForClient(HostClient client)
+        {
+            if (client == HostClient.Codex) return _codexSnapshot;
+            if (client == HostClient.ClaudeCode) return _claudeSnapshot;
+            if (client == HostClient.Copilot) return BuildVsCodeCombinedSnapshot();
+            return _antigravitySnapshot;
+        }
+
+        private DateTime GetLastPollUtcForClient(HostClient client)
+        {
+            if (client == HostClient.Codex) return _lastCodexPollUtc;
+            if (client == HostClient.ClaudeCode) return _lastClaudePollUtc;
+            if (client == HostClient.Copilot) return _lastCopilotPollUtc;
+            return _lastAgPollUtc;
+        }
+
+        private void StartClaudeCodeLivePollingThread()
+        {
+            var thread = new Thread(() =>
+            {
+                while (!_stopBackground)
+                {
+                    if (_activeClient == HostClient.ClaudeCode || IsProcessAlive("claude") || MockSandboxConfig.MockHost == HostClient.ClaudeCode)
+                    {
+                        QuotaSnapshot snap = _claudeLiveClient.QueryLiveSnapshot();
+                        if (snap != null && (snap.Ok || _claudeSnapshot == null || string.Equals(snap.Error, "CLAUDE_AUTH_REQUIRED", StringComparison.Ordinal)))
+                        {
+                            _claudeSnapshot = snap;
+                            _lastClaudePollUtc = DateTime.UtcNow;
+                            if (snap.Ok) RecordBurnRateSamples(HostClient.ClaudeCode, snap);
+                            Dispatcher.BeginInvoke(new Action(() => RenderPools(force: false)));
+                        }
+                    }
+                    _claudePollSignal.WaitOne(25000);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "ClaudeCodeLiveQuotaPoller"
+            };
+            thread.Start();
+        }
+
+        private void StartCopilotLivePollingThread()
+        {
+            var thread = new Thread(() =>
+            {
+                while (!_stopBackground)
+                {
+                    if (_activeClient == HostClient.Copilot || IsProcessAlive("Code") || IsProcessAlive("Code - Insiders") || MockSandboxConfig.MockHost == HostClient.Copilot)
+                    {
+                        QuotaSnapshot snap = _copilotLiveClient.QueryLiveSnapshot();
+                        if (snap != null && (snap.Ok || _copilotSnapshot == null || string.Equals(snap.Error, "COPILOT_AUTH_REQUIRED", StringComparison.Ordinal)))
+                        {
+                            _copilotSnapshot = snap;
+                            _lastCopilotPollUtc = DateTime.UtcNow;
+                            if (snap.Ok) RecordBurnRateSamples(HostClient.Copilot, snap);
+                            Dispatcher.BeginInvoke(new Action(() => RenderPools(force: false)));
+                        }
+                    }
+                    _copilotPollSignal.WaitOne(30000);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "CopilotLiveQuotaPoller"
             };
             thread.Start();
         }
@@ -3190,19 +3889,29 @@ namespace AntigravityQuotaCapsule
             var sepBrush = new SolidColorBrush(_isDarkTheme ? Color.FromArgb(22, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0));
             var badgeBg = new SolidColorBrush(_isDarkTheme ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(12, 0, 0, 0));
 
-            QuotaSnapshot snap = _activeClient == HostClient.Codex ? _codexSnapshot : _antigravitySnapshot;
-            DateTime lastSync = _activeClient == HostClient.Codex ? _lastCodexPollUtc : _lastAgPollUtc;
+            QuotaSnapshot snap = GetSnapshotForClient(_activeClient);
+            DateTime lastSync = GetLastPollUtcForClient(_activeClient);
 
             // 顶行：客户端名 + 同步时间
             var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 7) };
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            string clientHeaderText;
+            if (_activeClient == HostClient.Codex) clientHeaderText = I18n.T("CODEX 额度详情", "CODEX QUOTA");
+            else if (_activeClient == HostClient.ClaudeCode) clientHeaderText = I18n.T("CLAUDE CODE 额度详情", "CLAUDE CODE QUOTA");
+            else if (_activeClient == HostClient.Copilot)
+            {
+                bool multiVsCode = MockSandboxConfig.MockHost != HostClient.Copilot && (_vsCodeHasCodexExt || _vsCodeHasClaudeExt);
+                clientHeaderText = multiVsCode
+                    ? I18n.T("VS CODE 额度详情", "VS CODE QUOTA")
+                    : I18n.T("GITHUB COPILOT 额度详情", "GITHUB COPILOT QUOTA");
+            }
+            else clientHeaderText = I18n.T("ANTIGRAVITY 额度详情", "ANTIGRAVITY QUOTA");
+
             var clientTitle = new TextBlock
             {
-                Text = _activeClient == HostClient.Codex
-                    ? I18n.T("CODEX 额度详情", "CODEX QUOTA")
-                    : I18n.T("ANTIGRAVITY 额度详情", "ANTIGRAVITY QUOTA"),
+                Text = clientHeaderText,
                 FontFamily = UiFont,
                 FontSize = 10.2,
                 FontWeight = FontWeights.SemiBold,
@@ -3544,6 +4253,8 @@ namespace AntigravityQuotaCapsule
                 ThreadPool.QueueUserWorkItem(_ => _codexLiveClient.ResetProcess());
                 _agPollSignal.Set();
                 _codexPollSignal.Set();
+                _claudePollSignal.Set();
+                _copilotPollSignal.Set();
             };
 
             _installAgyMenuItem = new MenuItem
@@ -3654,6 +4365,20 @@ namespace AntigravityQuotaCapsule
                     _prefs.CodexOffsetFromTop = 6;
                     _prefs.HasCodexOffset = true;
                     _prefs.CodexDockEdgeName = "Top";
+                }
+                else if (_activeClient == HostClient.ClaudeCode)
+                {
+                    _prefs.ClaudeOffsetFromRight = 160;
+                    _prefs.ClaudeOffsetFromTop = 6;
+                    _prefs.HasClaudeOffset = true;
+                    _prefs.ClaudeDockEdgeName = "Top";
+                }
+                else if (_activeClient == HostClient.Copilot)
+                {
+                    _prefs.CopilotOffsetFromRight = 160;
+                    _prefs.CopilotOffsetFromTop = 6;
+                    _prefs.HasCopilotOffset = true;
+                    _prefs.CopilotDockEdgeName = "Top";
                 }
                 else
                 {
@@ -4371,7 +5096,7 @@ namespace AntigravityQuotaCapsule
 
         private void RenderPools(bool force)
         {
-            QuotaSnapshot snapshot = _activeClient == HostClient.Codex ? _codexSnapshot : _antigravitySnapshot;
+            QuotaSnapshot snapshot = GetSnapshotForClient(_activeClient);
             string sig = ComputeSignature(_activeClient, snapshot);
             if (!force && _lastRenderedClient == _activeClient && sig == _lastRenderedSignature)
             {
@@ -4407,8 +5132,12 @@ namespace AntigravityQuotaCapsule
                                  snapshot != null && string.Equals(snapshot.Error, "AGY_AUTH_REQUIRED", StringComparison.Ordinal);
                 bool apiKeyMode = !missingAgy && _activeClient == HostClient.Antigravity &&
                                   snapshot != null && string.Equals(snapshot.Error, "AGY_API_KEY_UNSUPPORTED", StringComparison.Ordinal);
+                bool claudeNeedLogin = _activeClient == HostClient.ClaudeCode &&
+                                       snapshot != null && string.Equals(snapshot.Error, "CLAUDE_AUTH_REQUIRED", StringComparison.Ordinal);
+                bool copilotNeedLogin = _activeClient == HostClient.Copilot &&
+                                        snapshot != null && string.Equals(snapshot.Error, "COPILOT_AUTH_REQUIRED", StringComparison.Ordinal);
 
-                bool isWarn = missingAgy || needLogin;
+                bool isWarn = missingAgy || needLogin || claudeNeedLogin || copilotNeedLogin;
                 Color dotColor = GetAccentColor(isWarn ? "warning" : "stale");
 
                 var dot = new Ellipse
@@ -4424,9 +5153,12 @@ namespace AntigravityQuotaCapsule
                 if (missingAgy) waitText = I18n.T("需安装 agy · 右键安装", "Install agy · Right-click");
                 else if (needLogin) waitText = I18n.T("需登录 agy · 右键登录", "Sign in to agy · Right-click");
                 else if (apiKeyMode) waitText = I18n.T("API Key 模式不支持额度", "Quota N/A in API Key mode");
-                else waitText = _activeClient == HostClient.Codex
-                    ? I18n.T("Codex 同步中…", "Syncing Codex…")
-                    : I18n.T("同步中…", "Syncing…");
+                else if (claudeNeedLogin) waitText = I18n.T("需登录 Claude Code", "Sign in to Claude Code");
+                else if (copilotNeedLogin) waitText = I18n.T("需登录 GitHub Copilot", "Sign in to GitHub Copilot");
+                else if (_activeClient == HostClient.Codex) waitText = I18n.T("Codex 同步中…", "Syncing Codex…");
+                else if (_activeClient == HostClient.ClaudeCode) waitText = I18n.T("Claude Code 同步中…", "Syncing Claude Code…");
+                else if (_activeClient == HostClient.Copilot) waitText = I18n.T("Copilot 同步中…", "Syncing Copilot…");
+                else waitText = I18n.T("同步中…", "Syncing…");
 
                 var tb = new TextBlock
                 {
@@ -4518,14 +5250,11 @@ namespace AntigravityQuotaCapsule
 
                 bool compactHoriz = (_displayDensity == DisplayDensity.Compact) && !_isVerticalLayout;
 
-                row.Children.Add(new TextBlock
+                row.Children.Add(new Border
                 {
-                    Text = GetPoolGlyph(poolName),
-                    FontFamily = UiFont,
-                    FontSize = 10,
-                    Foreground = GetPoolBrandBrush(poolName),
-                    Margin = new Thickness(0, 0, compactHoriz ? 3.5 : 4.5, 0),
-                    VerticalAlignment = VerticalAlignment.Center
+                    Margin = new Thickness(0, 0, compactHoriz ? 4.0 : 5.0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = CreateBrandVectorIcon(poolName, GetPoolBrandBrush(poolName))
                 });
 
                 if (!compactHoriz)
@@ -4663,6 +5392,16 @@ namespace AntigravityQuotaCapsule
                         ? Color.FromRgb(232, 236, 242)
                         : Color.FromRgb(24, 26, 32));
                 }
+                if (poolName.IndexOf("Copilot", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    poolName.IndexOf("Chat", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    poolName.IndexOf("Inline", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return new LinearGradientBrush(
+                        Color.FromRgb(56, 189, 248),
+                        Color.FromRgb(99, 102, 241),
+                        45
+                    );
+                }
                 if (poolName.IndexOf("Spark", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return new SolidColorBrush(Color.FromRgb(245, 183, 49));
@@ -4741,6 +5480,32 @@ namespace AntigravityQuotaCapsule
                 Canvas.SetTop(dot, 4.0);
                 canvas.Children.Add(path);
                 canvas.Children.Add(dot);
+                return canvas;
+            }
+
+            if (!string.IsNullOrWhiteSpace(poolName) &&
+                (poolName.IndexOf("Copilot", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 poolName.IndexOf("Chat", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 poolName.IndexOf("Inline", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                // GitHub Copilot 标志性飞行员护目镜双镜框矢量图标
+                var visor = Geometry.Parse("M 1.0,4.4 C 1.0,2.7 2.4,2.0 5.5,2.0 C 8.6,2.0 10.0,2.7 10.0,4.4 L 10.0,7.2 C 10.0,8.5 8.9,9.2 7.5,9.2 L 6.5,9.2 C 5.9,9.2 5.7,8.4 5.5,8.4 C 5.3,8.4 5.1,9.2 4.5,9.2 L 3.5,9.2 C 2.1,9.2 1.0,8.5 1.0,7.2 Z");
+                canvas.Children.Add(new System.Windows.Shapes.Path
+                {
+                    Data = visor,
+                    Stroke = brandBrush,
+                    StrokeThickness = 1.25,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    Fill = Brushes.Transparent
+                });
+                var leftEye = new Ellipse { Width = 1.8, Height = 2.4, Fill = brandBrush };
+                Canvas.SetLeft(leftEye, 3.0);
+                Canvas.SetTop(leftEye, 4.5);
+                var rightEye = new Ellipse { Width = 1.8, Height = 2.4, Fill = brandBrush };
+                Canvas.SetLeft(rightEye, 6.2);
+                Canvas.SetTop(rightEye, 4.5);
+                canvas.Children.Add(leftEye);
+                canvas.Children.Add(rightEye);
                 return canvas;
             }
 
@@ -5293,6 +6058,9 @@ namespace AntigravityQuotaCapsule
                 if (poolName.IndexOf("gemini", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "GEM";
                 else if (poolName.IndexOf("claude", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CLD";
                 else if (poolName.IndexOf("codex", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CDX";
+                else if (poolName.IndexOf("copilot", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CPL";
+                else if (poolName.IndexOf("chat", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CHT";
+                else if (poolName.IndexOf("inline", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "INL";
                 else shortTag = poolName.Length > 3 ? poolName.Substring(0, 3).ToUpperInvariant() : poolName.ToUpperInvariant();
 
                 Color valColor = clamped < 20 ? termRed : (clamped < 50 ? termAmber : termGreen);
@@ -5431,6 +6199,16 @@ namespace AntigravityQuotaCapsule
                     {
                         _codexPollSignal.Set();
                     }
+                    else if (detected == HostClient.ClaudeCode && (DateTime.UtcNow - _lastClaudePollUtc).TotalSeconds >= 5)
+                    {
+                        _claudePollSignal.Set();
+                    }
+                    else if (detected == HostClient.Copilot)
+                    {
+                        if ((DateTime.UtcNow - _lastCopilotPollUtc).TotalSeconds >= 5) _copilotPollSignal.Set();
+                        if (HasVsCodeCodexExtension() && (DateTime.UtcNow - _lastCodexPollUtc).TotalSeconds >= 5) _codexPollSignal.Set();
+                        if (_vsCodeHasClaudeExt && (DateTime.UtcNow - _lastClaudePollUtc).TotalSeconds >= 5) _claudePollSignal.Set();
+                    }
                     RenderPools(force: true);
                     UpdateLayout();
                 }
@@ -5489,6 +6267,22 @@ namespace AntigravityQuotaCapsule
             }
         }
 
+        private double GetSavedOffsetRight(HostClient client)
+        {
+            if (client == HostClient.Codex) return _prefs.HasCodexOffset ? _prefs.CodexOffsetFromRight : 160;
+            if (client == HostClient.ClaudeCode) return _prefs.HasClaudeOffset ? _prefs.ClaudeOffsetFromRight : 160;
+            if (client == HostClient.Copilot) return _prefs.HasCopilotOffset ? _prefs.CopilotOffsetFromRight : 160;
+            return _prefs.OffsetFromRight;
+        }
+
+        private double GetSavedOffsetTop(HostClient client)
+        {
+            if (client == HostClient.Codex) return _prefs.HasCodexOffset ? _prefs.CodexOffsetFromTop : 6;
+            if (client == HostClient.ClaudeCode) return _prefs.HasClaudeOffset ? _prefs.ClaudeOffsetFromTop : 6;
+            if (client == HostClient.Copilot) return _prefs.HasCopilotOffset ? _prefs.CopilotOffsetFromTop : 6;
+            return _prefs.OffsetFromTop;
+        }
+
         private void PositionRelativeToRect(NativeMethods.RECT rectPx, HostClient client)
         {
             double dpiScale = GetDpiScale();
@@ -5497,14 +6291,10 @@ namespace AntigravityQuotaCapsule
 
             double offsetRight = _hasAutoDodgeTarget
                 ? _autoDodgeOffsetFromRight
-                : (client == HostClient.Codex
-                    ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromRight : 160)
-                    : _prefs.OffsetFromRight);
+                : GetSavedOffsetRight(client);
             double offsetTop = _hasAutoDodgeTargetY
                 ? _autoDodgeOffsetFromTop
-                : (client == HostClient.Codex
-                    ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromTop : 6)
-                    : _prefs.OffsetFromTop);
+                : GetSavedOffsetTop(client);
 
             double w = ActualWidth > 0 ? ActualWidth : 190;
             double h = ActualHeight > 0 ? ActualHeight : 38;
@@ -5643,9 +6433,7 @@ namespace AntigravityQuotaCapsule
                 return;
             }
 
-            double prefOffsetRight = client == HostClient.Codex
-                ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromRight : 160)
-                : _prefs.OffsetFromRight;
+            double prefOffsetRight = GetSavedOffsetRight(client);
             double prefLeftDip = rightDip - capW - prefOffsetRight;
             int prefLeftRelPx = (int)Math.Round((prefLeftDip - leftDip) * dpi);
             int curLeftRelPx = (int)Math.Round((Left - leftDip) * dpi);
@@ -6213,9 +7001,7 @@ namespace AntigravityQuotaCapsule
                 return;
             }
 
-            double prefOffsetTop = client == HostClient.Codex
-                ? (_prefs.HasCodexOffset ? _prefs.CodexOffsetFromTop : 6)
-                : _prefs.OffsetFromTop;
+            double prefOffsetTop = GetSavedOffsetTop(client);
             int prefTopRelPx = (int)Math.Round(prefOffsetTop * dpi);
             int curTopRelPx = (int)Math.Round((Top - topDip) * dpi);
             int curBottomRelPx = curTopRelPx + capHPx;
@@ -6468,7 +7254,12 @@ namespace AntigravityQuotaCapsule
 
         private static bool IsAnySupportedHostRunning()
         {
-            return IsProcessAlive("Antigravity") || IsCodexRunning();
+            if (MockSandboxConfig.MockHost != HostClient.None) return true;
+            return IsProcessAlive("Antigravity")
+                || IsCodexRunning()
+                || IsProcessAlive("claude")
+                || IsProcessAlive("Code")
+                || IsProcessAlive("Code - Insiders");
         }
 
         private static bool IsCodexRunning()
@@ -6523,8 +7314,16 @@ namespace AntigravityQuotaCapsule
             }
         }
 
-        public static HostClient ClassifyProcess(uint pid)
+        public static HostClient ClassifyProcess(uint pid, string windowTitle)
         {
+            if (MockSandboxConfig.MockHost != HostClient.None && !string.IsNullOrEmpty(windowTitle))
+            {
+                if (windowTitle.IndexOf("[MOCK-HOST:ClaudeCode]", StringComparison.OrdinalIgnoreCase) >= 0) return HostClient.ClaudeCode;
+                if (windowTitle.IndexOf("[MOCK-HOST:Copilot]", StringComparison.OrdinalIgnoreCase) >= 0) return HostClient.Copilot;
+                if (windowTitle.IndexOf("[MOCK-HOST:Codex]", StringComparison.OrdinalIgnoreCase) >= 0) return HostClient.Codex;
+                if (windowTitle.IndexOf("[MOCK-HOST:Antigravity]", StringComparison.OrdinalIgnoreCase) >= 0) return HostClient.Antigravity;
+            }
+
             if (pid == 0) return HostClient.None;
             try
             {
@@ -6543,13 +7342,40 @@ namespace AntigravityQuotaCapsule
 
                 using (Process proc = Process.GetProcessById((int)pid))
                 {
-                    if (string.Equals(proc.ProcessName, "Antigravity", StringComparison.OrdinalIgnoreCase))
+                    string pname = proc.ProcessName ?? "";
+                    if (string.Equals(pname, "Antigravity", StringComparison.OrdinalIgnoreCase))
                     {
                         return HostClient.Antigravity;
                     }
-                    if (string.Equals(proc.ProcessName, "codex", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(pname, "codex", StringComparison.OrdinalIgnoreCase))
                     {
                         return HostClient.Codex;
+                    }
+                    if (string.Equals(pname, "claude", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return HostClient.ClaudeCode;
+                    }
+                    if (string.Equals(pname, "Code", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pname, "Code - Insiders", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!string.IsNullOrEmpty(windowTitle) &&
+                            windowTitle.IndexOf("claude", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            return HostClient.ClaudeCode;
+                        }
+                        return HostClient.Copilot;
+                    }
+                    if ((string.Equals(pname, "WindowsTerminal", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(pname, "pwsh", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(pname, "powershell", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(pname, "cmd", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(pname, "ConEmu64", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(pname, "mintty", StringComparison.OrdinalIgnoreCase)) &&
+                        !string.IsNullOrEmpty(windowTitle) &&
+                        (windowTitle.IndexOf("Claude Code", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         windowTitle.IndexOf("\u2733", StringComparison.Ordinal) >= 0 && windowTitle.IndexOf("claude", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        return HostClient.ClaudeCode;
                     }
                 }
             }
@@ -6559,11 +7385,17 @@ namespace AntigravityQuotaCapsule
             return HostClient.None;
         }
 
+        public static HostClient ClassifyProcess(uint pid)
+        {
+            return ClassifyProcess(pid, "");
+        }
+
         private static HostClient DetectHostClient(IntPtr hwnd)
         {
             uint pid;
             NativeMethods.GetWindowThreadProcessId(hwnd, out pid);
-            return ClassifyProcess(pid);
+            string title = NativeMethods.ReadWindowTitle(hwnd);
+            return ClassifyProcess(pid, title);
         }
 
         private const double SnapFieldRadius = 48.0;
@@ -6664,7 +7496,11 @@ namespace AntigravityQuotaCapsule
 
         private bool IsSavedVerticalLayout(HostClient client)
         {
-            string name = client == HostClient.Codex ? _prefs.CodexDockEdgeName : _prefs.DockEdgeName;
+            string name;
+            if (client == HostClient.Codex) name = _prefs.CodexDockEdgeName;
+            else if (client == HostClient.ClaudeCode) name = _prefs.ClaudeDockEdgeName;
+            else if (client == HostClient.Copilot) name = _prefs.CopilotDockEdgeName;
+            else name = _prefs.DockEdgeName;
             return string.Equals(name, "Left", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(name, "Right", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(name, "Vertical", StringComparison.OrdinalIgnoreCase);
@@ -6682,14 +7518,10 @@ namespace AntigravityQuotaCapsule
                 val = isVertical ? "Vertical" : "";
             }
 
-            if (client == HostClient.Codex)
-            {
-                _prefs.CodexDockEdgeName = val;
-            }
-            else
-            {
-                _prefs.DockEdgeName = val;
-            }
+            if (client == HostClient.Codex) _prefs.CodexDockEdgeName = val;
+            else if (client == HostClient.ClaudeCode) _prefs.ClaudeDockEdgeName = val;
+            else if (client == HostClient.Copilot) _prefs.CopilotDockEdgeName = val;
+            else _prefs.DockEdgeName = val;
         }
 
         private void SetDisplayDensity(DisplayDensity density, bool animate)
@@ -6772,6 +7604,18 @@ namespace AntigravityQuotaCapsule
                 _prefs.CodexOffsetFromRight = newRight;
                 _prefs.CodexOffsetFromTop = newTop;
                 _prefs.HasCodexOffset = true;
+            }
+            else if (_activeClient == HostClient.ClaudeCode)
+            {
+                _prefs.ClaudeOffsetFromRight = newRight;
+                _prefs.ClaudeOffsetFromTop = newTop;
+                _prefs.HasClaudeOffset = true;
+            }
+            else if (_activeClient == HostClient.Copilot)
+            {
+                _prefs.CopilotOffsetFromRight = newRight;
+                _prefs.CopilotOffsetFromTop = newTop;
+                _prefs.HasCopilotOffset = true;
             }
             else
             {
@@ -7452,15 +8296,32 @@ namespace AntigravityQuotaCapsule
                     {
                         I18n.SetLanguageOverride(true);
                     }
+                    else if (a.StartsWith("--mock-host=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string hv = a.Substring("--mock-host=".Length).Trim();
+                        if (string.Equals(hv, "claudecode", StringComparison.OrdinalIgnoreCase)) MockSandboxConfig.MockHost = HostClient.ClaudeCode;
+                        else if (string.Equals(hv, "copilot", StringComparison.OrdinalIgnoreCase)) MockSandboxConfig.MockHost = HostClient.Copilot;
+                        else if (string.Equals(hv, "codex", StringComparison.OrdinalIgnoreCase)) MockSandboxConfig.MockHost = HostClient.Codex;
+                        else if (string.Equals(hv, "antigravity", StringComparison.OrdinalIgnoreCase)) MockSandboxConfig.MockHost = HostClient.Antigravity;
+                    }
+                    else if (a.StartsWith("--mock-data=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        MockSandboxConfig.MockDataPath = a.Substring("--mock-data=".Length).Trim().Trim('"');
+                    }
                 }
             }
+
+            // 沙盒模式下使用独立互斥锁，避免与桌面正在运行的正式胶囊冲突
+            string mutexName = MockSandboxConfig.MockHost != HostClient.None
+                ? ("AntigravityQuotaCapsule_MockSandbox_" + MockSandboxConfig.MockHost)
+                : "AntigravityQuotaCapsule_SingleInstance_Mutex";
 
             // 重启瞬间若旧进程尚未完全释放互斥锁，短暂重试最多 3 次，杜绝重启后界面偶发未拉起
             Mutex mutex = null;
             bool createdNew = false;
             for (int attempt = 0; attempt < 4; attempt++)
             {
-                mutex = new Mutex(true, "AntigravityQuotaCapsule_SingleInstance_Mutex", out createdNew);
+                mutex = new Mutex(true, mutexName, out createdNew);
                 if (createdNew) break;
                 mutex.Dispose();
                 mutex = null;
