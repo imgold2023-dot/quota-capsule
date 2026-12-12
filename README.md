@@ -87,6 +87,32 @@ scoop install quota-capsule/quota-capsule
 - 自动配置 Antigravity 与 Codex 联动启停；
 - 卸载时直接双击 **`一键卸载.bat`** 即可干净移除。
 
+## MCP Server 协议与工具说明
+
+除原生桌面悬浮 HUD 外，`QuotaCapsule.exe --mcp-launcher` 内置完整的 **Model Context Protocol (MCP, `stdio` JSON-RPC 2.0)** 服务端，支持 AI Agent 直接通过标准 MCP 协议查询本机实时额度与胶囊状态：
+
+### 暴露的 MCP Tools
+| 工具名称 | 参数 | 功能说明 |
+| :--- | :--- | :--- |
+| `get_quota_status` | `client` (`"all"` \| `"antigravity"` \| `"codex"`, 可选) | 实时获取 Antigravity 2.0 与 OpenAI Codex 各模型池剩余百分比、周池与重置时间 JSON |
+| `get_capsule_status` | 无 | 返回悬浮胶囊运行状态、当前版本、激活皮肤与停靠边缘偏好 |
+| `capsule_ping` | 无 | 确保 Windows 悬浮额度胶囊进程处于运行状态 |
+
+### 暴露的 MCP Resources
+- `quota://live/status`（`application/json`）：直接读取 Antigravity 与 Codex 的最新实时剩余额度快照。
+
+### MCP 客户端标准配置示例
+```json
+{
+  "mcpServers": {
+    "quota-capsule": {
+      "command": "QuotaCapsule.exe",
+      "args": ["--mcp-launcher"]
+    }
+  }
+}
+```
+
 ## 项目结构
 
 ```text

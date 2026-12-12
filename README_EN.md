@@ -88,6 +88,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 To cleanly remove everything, run `.\uninstall.ps1`.
 
+## MCP Server Tools & Resources
+
+In addition to the native Windows floating HUD, `QuotaCapsule.exe --mcp-launcher` implements a full **Model Context Protocol (MCP, `stdio` JSON-RPC 2.0)** server so AI agents and MCP clients can inspect live model quotas directly:
+
+### Exposed MCP Tools
+| Tool | Arguments | Description |
+| :--- | :--- | :--- |
+| `get_quota_status` | `client` (`"all"` \| `"antigravity"` \| `"codex"`, optional) | Returns live remaining model quota percentages, secondary weekly pools, and reset timestamps as JSON. |
+| `get_capsule_status` | *(none)* | Returns Quota Capsule HUD runtime state, version, active visual skin, and saved docking edge. |
+| `capsule_ping` | *(none)* | Ensures the Windows floating Quota Capsule HUD process is running. |
+
+### Exposed MCP Resources
+- `quota://live/status` (`application/json`): Live JSON snapshot of remaining quotas for Antigravity 2.0 and OpenAI Codex.
+
+### Standard MCP Client Configuration
+```json
+{
+  "mcpServers": {
+    "quota-capsule": {
+      "command": "QuotaCapsule.exe",
+      "args": ["--mcp-launcher"]
+    }
+  }
+}
+```
+
 ## Project Layout
 
 ```text

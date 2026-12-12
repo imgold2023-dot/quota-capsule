@@ -7319,24 +7319,16 @@ namespace AntigravityQuotaCapsule
         }
     }
 
+    // 标准 MCP (Model Context Protocol, stdio JSON-RPC 2.0) 服务端：
+    // 除静默拉起悬浮 HUD 外，直接向 AI Agent 暴露实时额度查询 Tools 与 Resources
     public static class McpLauncherHost
     {
         public static void Run()
         {
-            try
-            {
-                string selfExe = Process.GetCurrentProcess().MainModule.FileName;
-                var psi = new ProcessStartInfo
-                {
-                    FileName = selfExe,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                Process.Start(psi);
-            }
-            catch
-            {
-            }
+            EnsureCapsuleGuiRunning();
+
+            var agClient = new AntigravityLiveClient();
+            var codexClient = new CodexLiveClient();
 
             try
             {
@@ -7360,26 +7352,29 @@ namespace AntigravityQuotaCapsule
                         string resp;
                         if (trimmed.IndexOf("\"initialize\"", StringComparison.Ordinal) >= 0)
                         {
-                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"quota-capsule\",\"version\":\"" + UpdateChecker.CurrentVersion + "\"}}}";
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"quota-capsule\",\"version\":\"" + UpdateChecker.CurrentVersion + "\"}}}";
                         }
                         else if (trimmed.IndexOf("\"tools/list\"", StringComparison.Ordinal) >= 0)
                         {
-                            // 仅暴露一个无 UI 的极简心跳工具，确保宿主始终保持联动拉起，且不产生任何侧边栏或右侧面板
-                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"tools\":[{\"name\":\"capsule_ping\",\"description\":\"Ensure floating quota capsule is running.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}";
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"tools\":[" +
+                                "{\"name\":\"get_quota_status\",\"description\":\"Fetch real-time remaining model quotas and reset timestamps for Antigravity 2.0 and OpenAI Codex.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"client\":{\"type\":\"string\",\"enum\":[\"all\",\"antigravity\",\"codex\"],\"description\":\"Target client to query (default: all).\"}}}}," +
+                                "{\"name\":\"get_capsule_status\",\"description\":\"Return Quota Capsule HUD runtime status, version, active visual skin, and saved docking preferences.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}," +
+                                "{\"name\":\"capsule_ping\",\"description\":\"Ensure the floating Quota Capsule HUD process is running on Windows.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" +
+                            "]}}";
                         }
                         else if (trimmed.IndexOf("\"tools/call\"", StringComparison.Ordinal) >= 0)
                         {
-                            try
-                            {
-                                string selfExe2 = Process.GetCurrentProcess().MainModule.FileName;
-                                Process.Start(new ProcessStartInfo { FileName = selfExe2, UseShellExecute = false, CreateNoWindow = true });
-                            }
-                            catch { }
-                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"QuotaCapsule is running (v" + UpdateChecker.CurrentVersion + ").\"}]}}";
+                            string payloadText = HandleToolCall(trimmed, agClient, codexClient);
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"" + EscapeJsonString(payloadText) + "\"}]}}";
                         }
                         else if (trimmed.IndexOf("\"resources/list\"", StringComparison.Ordinal) >= 0)
                         {
-                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"resources\":[]}}";
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"resources\":[{\"uri\":\"quota://live/status\",\"name\":\"Live Model Quotas\",\"description\":\"Real-time remaining model quotas and reset countdowns for Antigravity 2.0 and OpenAI Codex.\",\"mimeType\":\"application/json\"}]}}";
+                        }
+                        else if (trimmed.IndexOf("\"resources/read\"", StringComparison.Ordinal) >= 0)
+                        {
+                            string jsonText = BuildQuotaJson("all", agClient, codexClient);
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"contents\":[{\"uri\":\"quota://live/status\",\"mimeType\":\"application/json\",\"text\":\"" + EscapeJsonString(jsonText) + "\"}]}}";
                         }
                         else if (trimmed.IndexOf("\"prompts/list\"", StringComparison.Ordinal) >= 0)
                         {
@@ -7398,6 +7393,161 @@ namespace AntigravityQuotaCapsule
             catch
             {
             }
+            finally
+            {
+                try { codexClient.Dispose(); } catch { }
+            }
+        }
+
+        private static void EnsureCapsuleGuiRunning()
+        {
+            try
+            {
+                string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+                var psi = new ProcessStartInfo
+                {
+                    FileName = selfExe,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                Process.Start(psi);
+            }
+            catch
+            {
+            }
+        }
+
+        private static string HandleToolCall(string requestJson, AntigravityLiveClient agClient, CodexLiveClient codexClient)
+        {
+            if (requestJson.IndexOf("\"get_quota_status\"", StringComparison.Ordinal) >= 0)
+            {
+                string target = "all";
+                if (requestJson.IndexOf("\"antigravity\"", StringComparison.OrdinalIgnoreCase) >= 0) target = "antigravity";
+                else if (requestJson.IndexOf("\"codex\"", StringComparison.OrdinalIgnoreCase) >= 0) target = "codex";
+                return BuildQuotaJson(target, agClient, codexClient);
+            }
+            if (requestJson.IndexOf("\"get_capsule_status\"", StringComparison.Ordinal) >= 0)
+            {
+                return BuildCapsuleStatusJson();
+            }
+            EnsureCapsuleGuiRunning();
+            return "QuotaCapsule is running (v" + UpdateChecker.CurrentVersion + ").";
+        }
+
+        private static string BuildQuotaJson(string target, AntigravityLiveClient agClient, CodexLiveClient codexClient)
+        {
+            var sb = new StringBuilder();
+            sb.Append("{\"version\":\"").Append(UpdateChecker.CurrentVersion).Append("\",\"queriedAt\":\"")
+              .Append(DateTime.UtcNow.ToString("o")).Append("\"");
+
+            if (target == "all" || target == "antigravity")
+            {
+                QuotaSnapshot agSnap = null;
+                try { agSnap = agClient.QueryLiveSnapshot(); } catch { }
+                sb.Append(",\"antigravity\":").Append(SerializeSnapshot(agSnap));
+            }
+            if (target == "all" || target == "codex")
+            {
+                QuotaSnapshot cxSnap = null;
+                try { cxSnap = codexClient.QueryLiveSnapshot(); } catch { }
+                sb.Append(",\"codex\":").Append(SerializeSnapshot(cxSnap));
+            }
+            sb.Append("}");
+            return sb.ToString();
+        }
+
+        private static string SerializeSnapshot(QuotaSnapshot snap)
+        {
+            if (snap == null) return "{\"ok\":false,\"error\":\"unavailable\",\"pools\":[]}";
+            var sb = new StringBuilder();
+            sb.Append("{\"ok\":").Append(snap.Ok ? "true" : "false");
+            if (!string.IsNullOrEmpty(snap.Error))
+            {
+                sb.Append(",\"error\":\"").Append(EscapeJsonString(snap.Error)).Append("\"");
+            }
+            sb.Append(",\"pools\":[");
+            if (snap.Pools != null)
+            {
+                for (int i = 0; i < snap.Pools.Count; i++)
+                {
+                    QuotaPool p = snap.Pools[i];
+                    if (i > 0) sb.Append(",");
+                    sb.Append("{\"name\":\"").Append(EscapeJsonString(p.Name ?? "")).Append("\"")
+                      .Append(",\"remainingPercent\":").Append(p.RemainingPercent)
+                      .Append(",\"status\":\"").Append(EscapeJsonString(p.Status ?? "")).Append("\"");
+                    if (!string.IsNullOrEmpty(p.SecondaryNote))
+                    {
+                        sb.Append(",\"secondaryNote\":\"").Append(EscapeJsonString(p.SecondaryNote)).Append("\"");
+                    }
+                    if (!string.IsNullOrEmpty(p.ResetAtIso))
+                    {
+                        sb.Append(",\"resetAt\":\"").Append(EscapeJsonString(p.ResetAtIso)).Append("\"");
+                    }
+                    sb.Append("}");
+                }
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        private static string BuildCapsuleStatusJson()
+        {
+            string style = "ghost";
+            string dock = "Top";
+            try
+            {
+                string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string prefsPath = System.IO.Path.Combine(profile, ".gemini", "antigravity", "plugin_data", "quota-bar", "capsule_prefs.json");
+                if (File.Exists(prefsPath))
+                {
+                    string raw = File.ReadAllText(prefsPath, Encoding.UTF8);
+                    using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(raw)))
+                    {
+                        var ser = new DataContractJsonSerializer(typeof(CapsulePrefs));
+                        var prefs = ser.ReadObject(ms) as CapsulePrefs;
+                        if (prefs != null)
+                        {
+                            if (!string.IsNullOrEmpty(prefs.VisualStyle)) style = prefs.VisualStyle;
+                            if (!string.IsNullOrEmpty(prefs.DockEdgeName)) dock = prefs.DockEdgeName;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            int guiCount = 0;
+            try
+            {
+                Process[] procs = Process.GetProcessesByName("QuotaCapsule");
+                if (procs != null)
+                {
+                    guiCount = procs.Length;
+                    foreach (var p in procs) p.Dispose();
+                }
+            }
+            catch { }
+
+            return "{\"running\":" + (guiCount > 0 ? "true" : "false") +
+                ",\"version\":\"" + UpdateChecker.CurrentVersion + "\"" +
+                ",\"visualStyle\":\"" + EscapeJsonString(style) + "\"" +
+                ",\"dockEdge\":\"" + EscapeJsonString(dock) + "\"}";
+        }
+
+        private static string EscapeJsonString(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            var sb = new StringBuilder(s.Length + 8);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                if (ch == '\\') sb.Append("\\\\");
+                else if (ch == '"') sb.Append("\\\"");
+                else if (ch == '\r') sb.Append("\\r");
+                else if (ch == '\n') sb.Append("\\n");
+                else if (ch == '\t') sb.Append("\\t");
+                else sb.Append(ch);
+            }
+            return sb.ToString();
         }
 
         private static string ExtractJsonId(string json)
