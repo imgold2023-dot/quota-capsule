@@ -116,6 +116,13 @@ In addition to the native Windows floating HUD, `QuotaCapsule.exe --mcp-launcher
 }
 ```
 
+### Glama MCP Server Listing
+You can browse this server's tools, check its quality score, and inspect it via [MCP Inspector](https://glama.ai/mcp/inspector) on the [Glama MCP Directory](https://glama.ai/mcp/servers/imgold2023-dot/quota-capsule):
+
+<a href="https://glama.ai/mcp/servers/imgold2023-dot/quota-capsule">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/imgold2023-dot/quota-capsule/badge" alt="Quota Capsule MCP server" />
+</a>
+
 ## Project Layout
 
 ```text

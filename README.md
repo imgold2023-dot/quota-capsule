@@ -115,6 +115,13 @@ scoop install quota-capsule/quota-capsule
 }
 ```
 
+### Glama MCP 收录主页
+你也可以在 [Glama MCP Server 目录](https://glama.ai/mcp/servers/imgold2023-dot/quota-capsule) 浏览本服务的工具列表、质量评分，或通过 [MCP Inspector](https://glama.ai/mcp/inspector) 在线查阅：
+
+<a href="https://glama.ai/mcp/servers/imgold2023-dot/quota-capsule">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/imgold2023-dot/quota-capsule/badge" alt="Quota Capsule MCP server" />
+</a>
+
 ## 项目结构
 
 ```text
