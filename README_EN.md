@@ -2,14 +2,14 @@
 
 # Quota Capsule
 
-**Native Borderless Real-Time Quota HUD for Antigravity 2.0 & OpenAI Codex**
+**Native Borderless Real-Time Quota HUD for Antigravity 2.0 · OpenAI Codex · VS Code · Claude Code**
 
 [简体中文](README.md) | English
 
 [![Latest Release](https://img.shields.io/github/v/release/imgold2023-dot/quota-capsule?style=flat-square&color=10b981)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
-[![Clients](https://img.shields.io/badge/Clients-Antigravity%20%26%20Codex-6366f1?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
-[![Size](https://img.shields.io/badge/Single%20Binary-~135%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
+[![Clients](https://img.shields.io/badge/Clients-Antigravity%20%7C%20Codex%20%7C%20VS%20Code%20%7C%20Claude%20Code-6366f1?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
+[![Size](https://img.shields.io/badge/Single%20Binary-~158%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
 </div>
@@ -26,7 +26,7 @@ A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.j
 | :---: | :---: |
 | <img src="docs/assets/preview-en-hud-card.png" width="420" alt="Ghost HUD and Hover Reset Countdown Card" /> | <img src="docs/assets/preview-mechanical-and-micro.png" width="420" alt="Mechanical LED and Micro Vector Rings" /> |
 
-## Key Features (v2.9.0)
+## Key Features (v3.0.0)
 
 - **Five Craft-Focused Visual Modes**:
   - **Ghost HUD (Default)**: Completely borderless and transparent, sampling host window luminance in real time to adapt text contrast automatically with true-color brand vector icons.
@@ -45,13 +45,15 @@ A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.j
 - **Skin-Matched Magnetic Docking Animations & Vertical Side-Lock**:
   - Each visual skin has its own bespoke edge docking guide & snap shimmer (Ghost feathered aurora / Mechanical 11-LED caliper array / Glass prismatic dispersion wave / Terminal CRT laser brackets).
   - Docking to the left or right edge automatically switches to a compact vertical stack and stays locked vertically until docked back to the top or bottom.
-- **Official Real-Time Sync & Automatic Lifecycle**:
-  - **Antigravity**: Syncs every 20s via official `agy usage --json` using your existing local credentials.
-  - **Codex**: Syncs every 15s via official `codex app-server --stdio` (`account/rateLimits/read`).
-  - Appears only over Antigravity / Codex windows, never shows in the taskbar or `Alt+Tab`, never steals focus, and exits cleanly when both apps close.
-- **Auto Bilingual UI & Silent Atomic Auto-Updates**:
+- **Four Major AI Coding Clients & Automatic Lifecycle**:
+  - **Antigravity 2.0**: Syncs every 20s via official `agy usage --json` using your existing local credentials.
+  - **OpenAI Codex**: Syncs every 15s via official `codex app-server --stdio` (`account/rateLimits/read`).
+  - **VS Code (Smart Multi-Extension Aggregation)**: Automatically detects installed `openai.chatgpt` (Codex), `anthropic.claude`, and `github.copilot` extensions and displays combined real-time quotas side by side (supports both Copilot Pro and Free tiers via local Copilot credentials or `gh auth token`).
+  - **Claude Code**: Detects Claude Code terminal and VS Code sessions and queries live 5-hour & 7-day OAuth quota pools.
+  - Remembers independent position & vertical/horizontal layout per client; never shows in taskbar or `Alt+Tab`, never steals focus.
+- **Auto Bilingual UI & Hardened Atomic Auto-Updates**:
   - Automatically switches between English and Simplified Chinese based on Windows UI language (or override via `--lang=en` / `--lang=zh` / `QUOTA_CAPSULE_LANG`).
-  - Silently checks GitHub Releases every 6 hours, verifies PE headers, strips read-only attributes, and performs an atomic hot-swap restart with zero popups.
+  - Silently checks GitHub Releases every 6 hours with TLS 1.2+, strict GitHub Releases URL/redirect allowlist, PE header + **mandatory SHA256 integrity verification**, and batch path injection guards (see [`SECURITY.md`](SECURITY.md)).
 
 ## Quick Start (Windows 10 / 11)
 

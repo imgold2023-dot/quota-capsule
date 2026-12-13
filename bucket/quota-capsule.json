@@ -1,10 +1,10 @@
 {
-  "version": "2.9.0",
+  "version": "3.0.0",
   "description": "Lightweight (~122 KB) native Windows WPF floating HUD displaying real-time remaining model quotas and reset countdowns for Antigravity 2.0 and OpenAI Codex.",
   "homepage": "https://github.com/imgold2023-dot/quota-capsule",
   "license": "MIT",
-  "url": "https://github.com/imgold2023-dot/quota-capsule/releases/download/v2.9.0/QuotaCapsule.exe",
-  "hash": "6f1d1d7565d7fbf262e9c01147e8c28aa8c9bc0dbcc60c477813f8aa9362f7cc",
+  "url": "https://github.com/imgold2023-dot/quota-capsule/releases/download/v3.0.0/QuotaCapsule.exe",
+  "hash": "7296a55877bc0fc5d2e909c57d6ce1573788e413d3d8bb7fd7e7f2d7c3eed3e9",
   "bin": "QuotaCapsule.exe",
   "shortcuts": [
     [
@@ -14,6 +14,6 @@
   ],
   "checkver": "github",
   "autoupdate": {
-    "url": "https://github.com/imgold2023-dot/quota-capsule/releases/download/v2.9.0/QuotaCapsule.exe"
+    "url": "https://github.com/imgold2023-dot/quota-capsule/releases/download/v3.0.0/QuotaCapsule.exe"
   }
 }

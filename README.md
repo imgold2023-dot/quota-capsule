@@ -2,14 +2,14 @@
 
 # Quota Capsule
 
-**Antigravity 2.0 & OpenAI Codex 原生无界融屏实时额度 HUD**
+**Antigravity 2.0 · OpenAI Codex · VS Code · Claude Code 原生无界融屏实时额度 HUD**
 
 简体中文 | [English](README_EN.md)
 
 [![Latest Release](https://img.shields.io/github/v/release/imgold2023-dot/quota-capsule?style=flat-square&color=10b981)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
-[![Clients](https://img.shields.io/badge/Clients-Antigravity%20%26%20Codex-6366f1?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
-[![Size](https://img.shields.io/badge/Single%20Binary-~135%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
+[![Clients](https://img.shields.io/badge/Clients-Antigravity%20%7C%20Codex%20%7C%20VS%20Code%20%7C%20Claude%20Code-6366f1?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
+[![Size](https://img.shields.io/badge/Single%20Binary-~158%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
 </div>
@@ -26,7 +26,7 @@
 | :---: | :---: |
 | <img src="docs/assets/preview-zh-hud-card.png" width="420" alt="Ghost HUD 与悬停倒计时微卡" /> | <img src="docs/assets/preview-mechanical-and-micro.png" width="420" alt="Mechanical LED 与极微品牌圆环" /> |
 
-## 核心特性（v2.9.0）
+## 核心特性（v3.0.0）
 
 - **五种高颜值形态，随空间与审美自由切换**：
   - **无界融屏（Ghost HUD，默认）**：平时透明无边框直接融进宿主顶栏，实时像素采样自动适配深浅底色与字色；品牌原色矢量图标，零视觉噪音。
@@ -45,13 +45,15 @@
 - **轻盈磁吸滑轨 + 皮肤专属边缘吸附光影 + 侧边竖排锁定**：
   - 4 套皮肤分别配备专属的边缘吸附引导与落锁闪耀动画（Ghost 羽化极光丝带 / Mechanical 11 颗 LED 游标灯阵 / Glass 三色棱镜色散光波 / Terminal CRT 磷光激光括号）；
   - 吸附左右侧边缘自动切换为紧凑上下结构并保持锁定，仅在主动吸附顶部或底部时恢复横排。
-- **双端官方实时通道 & 联动启停**：
-  - **Antigravity 端**：每 20 秒后台调用官方 `agy usage --json`（直接复用本机凭据，无过期旧缓存误闪）。
-  - **Codex 端**：每 15 秒后台调用 Codex 官方 `codex app-server --stdio`（`account/rateLimits/read`）。
-  - 随 Antigravity / Codex 窗口自动显隐、自动联动启停；不进任务栏、不进 `Alt+Tab`、不抢键盘焦点。
-- **系统语言自动中英双语 & 静默原子自更新**：
+- **四大主流 AI 编程客户端官方实时通道 & 联动启停**：
+  - **Antigravity 2.0**：每 20 秒后台调用官方 `agy usage --json`（直接复用本机凭据，无过期旧缓存误闪）。
+  - **OpenAI Codex**：每 15 秒后台调用 Codex 官方 `codex app-server --stdio`（`account/rateLimits/read`）。
+  - **VS Code（智能多扩展聚合）**：自动扫描本机已安装的 `openai.chatgpt`（Codex）、`anthropic.claude` 与 `github.copilot` 扩展，同框聚合展示真实剩余额度（完美兼容 GitHub Copilot Pro 与 Free 账号，复用本机 `gh auth token` 或 Copilot 凭据）。
+  - **Claude Code**：自动识别终端与 VS Code 中运行的 Claude Code 会话，通过本地 OAuth 凭据实时查询 5 小时与 7 天周池剩余额度及重置时间。
+  - 4 大客户端各自独立保存悬浮坐标与横竖排停靠状态；随客户端窗口自动显隐、自动联动启停，不进任务栏、不进 `Alt+Tab`、不抢键盘焦点。
+- **系统语言自动中英双语 & 安全加固静默自更新**：
   - 根据 Windows 显示语言自动切换中文 / English（亦支持命令行 `--lang=en` / `--lang=zh` 或环境变量 `QUOTA_CAPSULE_LANG` 手动指定）；
-  - 后台每 6 小时静默检查 GitHub Releases，完成 PE 校验、只读属性剥离与原子热替换重启，全程零弹窗打扰。
+  - 后台每 6 小时静默检查 GitHub Releases，强制 TLS 1.2+、下载 URL 与重定向官方域名白名单校验、PE 文件头与 **SHA256 哈希强校验**、批处理路径防注入及只读属性剥离，安全策略详见 [`SECURITY.md`](SECURITY.md)。
 
 ## 快速安装（Windows 10 / 11）
 
