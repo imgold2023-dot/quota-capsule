@@ -285,7 +285,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "3.0.0";
+        public const string CurrentVersion = "3.0.1";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -8314,9 +8314,12 @@ namespace AntigravityQuotaCapsule
     // 除静默拉起悬浮 HUD 外，直接向 AI Agent 暴露实时额度查询 Tools 与 Resources
     public static class McpLauncherHost
     {
+        private const string SingleInstanceMutexName = "AntigravityQuotaCapsule_SingleInstance_Mutex";
+
         public static void Run()
         {
             EnsureCapsuleGuiRunning();
+            StartStartupEnsureWatchdog();
 
             var agClient = new AntigravityLiveClient();
             var codexClient = new CodexLiveClient();
@@ -8343,6 +8346,7 @@ namespace AntigravityQuotaCapsule
                         string resp;
                         if (trimmed.IndexOf("\"initialize\"", StringComparison.Ordinal) >= 0)
                         {
+                            EnsureCapsuleGuiRunning();
                             resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"quota-capsule\",\"version\":\"" + UpdateChecker.CurrentVersion + "\"}}}";
                         }
                         else if (trimmed.IndexOf("\"tools/list\"", StringComparison.Ordinal) >= 0)
@@ -8390,18 +8394,98 @@ namespace AntigravityQuotaCapsule
             }
         }
 
-        private static void EnsureCapsuleGuiRunning()
+        private static bool IsCapsuleGuiAlreadyRunning()
         {
             try
             {
-                string selfExe = Process.GetCurrentProcess().MainModule.FileName;
-                var psi = new ProcessStartInfo
+                using (Mutex existing = Mutex.OpenExisting(SingleInstanceMutexName))
+                {
+                    return existing != null;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void StartStartupEnsureWatchdog()
+        {
+            try
+            {
+                var t = new Thread(delegate()
+                {
+                    int[] delaysMs = new int[] { 3000, 5000 };
+                    foreach (int ms in delaysMs)
+                    {
+                        Thread.Sleep(ms);
+                        if (!IsCapsuleGuiAlreadyRunning())
+                        {
+                            EnsureCapsuleGuiRunning();
+                        }
+                        else
+                        {
+                            return;
+                        }
+                    }
+                });
+                t.IsBackground = true;
+                t.Start();
+            }
+            catch
+            {
+            }
+        }
+
+        private static void EnsureCapsuleGuiRunning()
+        {
+            if (IsCapsuleGuiAlreadyRunning())
+            {
+                return;
+            }
+
+            string selfExe = null;
+            try
+            {
+                selfExe = Process.GetCurrentProcess().MainModule.FileName;
+            }
+            catch
+            {
+                return;
+            }
+            if (string.IsNullOrEmpty(selfExe) || !File.Exists(selfExe))
+            {
+                return;
+            }
+
+            string workDir = System.IO.Path.GetDirectoryName(selfExe);
+            // 优先使用 ShellExecute 脱离父 MCP 进程的 stdio 句柄与 Job Object，避免随受限子进程被回收
+            try
+            {
+                var shellPsi = new ProcessStartInfo
                 {
                     FileName = selfExe,
+                    WorkingDirectory = workDir,
+                    UseShellExecute = true
+                };
+                Process.Start(shellPsi);
+                return;
+            }
+            catch
+            {
+            }
+
+            // 极少数禁用 ShellExecute 的环境下回退到直启
+            try
+            {
+                var fallbackPsi = new ProcessStartInfo
+                {
+                    FileName = selfExe,
+                    WorkingDirectory = workDir,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
-                Process.Start(psi);
+                Process.Start(fallbackPsi);
             }
             catch
             {

@@ -87,12 +87,16 @@ foreach ($legacy in @("hooks.json", "bin")) {
 }
 
 Copy-Item -Path (Join-Path $rootDir ".antigravity-plugin\plugin.json") -Destination (Join-Path $agMetaDir "plugin.json") -Force
-Copy-Item -Path (Join-Path $rootDir "mcp_config.json") -Destination (Join-Path $pluginRoot "mcp_config.json") -Force
 Copy-Item -Path (Join-Path $rootDir "README.md") -Destination (Join-Path $pluginRoot "README.md") -Force
 Copy-Item -Path (Join-Path $rootDir "assets\logo.svg") -Destination (Join-Path $assetsDir "logo.svg") -Force
 Copy-Item -Path $distExe -Destination (Join-Path $distTargetDir "QuotaCapsule.exe") -Force
 
 $capsuleExe = Join-Path $distTargetDir "QuotaCapsule.exe"
+# Antigravity 不展开 mcp_config.json 中 command 字段的 ${PLUGIN_ROOT}，安装时直接写入解析后的绝对路径（零 cmd.exe，无黑框闪现）
+$escapedCapsuleExe = $capsuleExe.Replace('\', '\\')
+$mcpJson = "{`r`n  `"mcpServers`": {`r`n    `"quota`": {`r`n      `"command`": `"$escapedCapsuleExe`",`r`n      `"args`": [`"--mcp-launcher`"]`r`n    }`r`n  }`r`n}`r`n"
+$utf8NoBomInit = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path $pluginRoot "mcp_config.json"), $mcpJson, $utf8NoBomInit)
 Write-Host "已部署至：$capsuleExe" -ForegroundColor Green
 
 # 4. 自动检测并更新 Codex 联动配置（纯 exe 零 Node.js）
