@@ -6,6 +6,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows;
@@ -275,6 +276,7 @@ namespace AntigravityQuotaCapsule
         public bool HasUpdate { get; set; }
         public string LatestVersion { get; set; }
         public string DownloadUrl { get; set; }
+        public string Sha256Url { get; set; }
         public string ReleasePageUrl { get; set; }
         public string ReleaseNotes { get; set; }
         public string Error { get; set; }
@@ -294,7 +296,7 @@ namespace AntigravityQuotaCapsule
             var res = new UpdateCheckResult { Ok = false };
             try
             {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
                 var req = (HttpWebRequest)WebRequest.Create(LatestReleaseApiUrl);
                 req.Method = "GET";
                 req.Timeout = 10000;
@@ -319,14 +321,19 @@ namespace AntigravityQuotaCapsule
 
                     string latestVer = NormalizeVersionString(info.TagName);
                     string downloadUrl = null;
+                    string sha256Url = null;
                     if (info.Assets != null)
                     {
                         foreach (var a in info.Assets)
                         {
-                            if (a != null && string.Equals(a.Name, "QuotaCapsule.exe", StringComparison.OrdinalIgnoreCase))
+                            if (a == null || string.IsNullOrEmpty(a.Name)) continue;
+                            if (string.Equals(a.Name, "QuotaCapsule.exe", StringComparison.OrdinalIgnoreCase))
                             {
                                 downloadUrl = a.BrowserDownloadUrl;
-                                break;
+                            }
+                            else if (string.Equals(a.Name, "QuotaCapsule.exe.sha256", StringComparison.OrdinalIgnoreCase))
+                            {
+                                sha256Url = a.BrowserDownloadUrl;
                             }
                         }
                     }
@@ -334,6 +341,7 @@ namespace AntigravityQuotaCapsule
                     res.Ok = true;
                     res.LatestVersion = latestVer;
                     res.DownloadUrl = downloadUrl;
+                    res.Sha256Url = sha256Url;
                     res.ReleasePageUrl = info.HtmlUrl;
                     res.ReleaseNotes = info.Body;
                     res.HasUpdate = IsNewerVersion(latestVer, CurrentVersion);
@@ -405,11 +413,113 @@ namespace AntigravityQuotaCapsule
             }
         }
 
+        private const long MaxUpdateBinaryBytes = 16L * 1024L * 1024L;
+
+        // 严格白名单校验更新下载链接（仅允许官方 GitHub Releases 仓库与 GitHub 资产 CDN，防劫持/开放重定向）
+        public static bool IsTrustedDownloadUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            Uri uri;
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out uri)) return false;
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!uri.IsDefaultPort) return false;
+            if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
+
+            string host = (uri.Host ?? "").ToLowerInvariant();
+            string path = uri.AbsolutePath ?? "";
+            if (path.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
+
+            if (host == "github.com")
+            {
+                return path.StartsWith("/imgold2023-dot/quota-capsule/releases/download/", StringComparison.OrdinalIgnoreCase);
+            }
+            if (host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com")
+            {
+                return true;
+            }
+            return false;
+        }
+
+        public static string ParseExpectedSha256Hex(string rawText)
+        {
+            if (string.IsNullOrWhiteSpace(rawText)) return null;
+            string trimmed = rawText.Trim();
+            int end = 0;
+            while (end < trimmed.Length && !char.IsWhiteSpace(trimmed[end])) end++;
+            string token = trimmed.Substring(0, end).ToLowerInvariant();
+            if (token.Length != 64) return null;
+            for (int i = 0; i < token.Length; i++)
+            {
+                char c = token[i];
+                bool isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                if (!isHex) return null;
+            }
+            return token;
+        }
+
+        public static string ComputeFileSha256Hex(string filePath)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                var sb = new StringBuilder(64);
+                for (int i = 0; i < hash.Length; i++)
+                {
+                    sb.Append(hash[i].ToString("x2"));
+                }
+                return sb.ToString();
+            }
+        }
+
+        // 防批处理元字符命令注入（禁止 & | ^ % < > " ; ! 以及换行）
+        public static bool IsSafeBatchPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            char[] forbidden = new char[] { '&', '|', '^', '%', '<', '>', '"', ';', '!', '\r', '\n' };
+            return path.IndexOfAny(forbidden) < 0;
+        }
+
+        private static string FetchTrustedText(string url, int maxBytes)
+        {
+            if (!IsTrustedDownloadUrl(url)) return null;
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.Timeout = 10000;
+            req.ReadWriteTimeout = 10000;
+            req.UserAgent = "QuotaCapsule/" + CurrentVersion;
+            req.AllowAutoRedirect = true;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            {
+                if (resp.ResponseUri == null || !IsTrustedDownloadUrl(resp.ResponseUri.AbsoluteUri))
+                {
+                    return null;
+                }
+                using (var rs = resp.GetResponseStream())
+                {
+                    if (rs == null) return null;
+                    byte[] buf = new byte[maxBytes];
+                    int total = 0;
+                    int read;
+                    while (total < buf.Length && (read = rs.Read(buf, total, buf.Length - total)) > 0)
+                    {
+                        total += read;
+                    }
+                    return Encoding.UTF8.GetString(buf, 0, total);
+                }
+            }
+        }
+
         public static string DownloadAndApplyUpdate(UpdateCheckResult update)
         {
             if (update == null || string.IsNullOrEmpty(update.DownloadUrl))
             {
                 return I18n.T("当前版本发布页未包含可执行文件附件，请手动前往 GitHub 下载。", "Executable asset not found in release; please download manually from GitHub.");
+            }
+            if (!IsTrustedDownloadUrl(update.DownloadUrl))
+            {
+                return I18n.T("更新下载地址未通过安全白名单校验，已取消更新。", "Update URL failed security allowlist check; update aborted.");
             }
 
             string selfExe = Process.GetCurrentProcess().MainModule.FileName;
@@ -418,9 +528,14 @@ namespace AntigravityQuotaCapsule
             string stagedNewExe = System.IO.Path.Combine(selfDir, "QuotaCapsule.exe.new");
             string backupOldExe = selfExe + ".old";
 
+            if (!IsSafeBatchPath(selfExe) || !IsSafeBatchPath(tempDir))
+            {
+                return I18n.T("当前安装路径包含不安全字符，为防注入已取消自动更新，请手动下载替换。", "Install path contains unsafe characters for auto-update; please update manually.");
+            }
+
             try
             {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
                 var req = (HttpWebRequest)WebRequest.Create(update.DownloadUrl);
                 req.Method = "GET";
                 req.Timeout = 30000;
@@ -429,11 +544,30 @@ namespace AntigravityQuotaCapsule
                 req.AllowAutoRedirect = true;
 
                 using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var rs = resp.GetResponseStream())
-                using (var fs = new FileStream(stagedNewExe, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    if (rs == null) return I18n.T("下载流为空", "Empty download stream");
-                    rs.CopyTo(fs);
+                    if (resp.ResponseUri == null || !IsTrustedDownloadUrl(resp.ResponseUri.AbsoluteUri))
+                    {
+                        return I18n.T("更新重定向目标不在安全白名单内，已取消更新。", "Update redirect target is not trusted; update aborted.");
+                    }
+                    using (var rs = resp.GetResponseStream())
+                    using (var fs = new FileStream(stagedNewExe, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        if (rs == null) return I18n.T("下载流为空", "Empty download stream");
+                        byte[] buf = new byte[16384];
+                        long totalBytes = 0;
+                        int n;
+                        while ((n = rs.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            totalBytes += n;
+                            if (totalBytes > MaxUpdateBinaryBytes)
+                            {
+                                fs.Close();
+                                try { File.Delete(stagedNewExe); } catch { }
+                                return I18n.T("下载文件超过安全体积上限，已取消更新。", "Downloaded file exceeds safety size limit; update aborted.");
+                            }
+                            fs.Write(buf, 0, n);
+                        }
+                    }
                 }
 
                 // 校验下载文件完整性（非空且包含有效 Windows PE 头 "MZ"）
@@ -452,6 +586,19 @@ namespace AntigravityQuotaCapsule
                         fs.Close();
                         try { File.Delete(stagedNewExe); } catch { }
                         return I18n.T("下载的文件不是有效的 Windows 程序，已取消更新。", "Downloaded file is not a valid Windows executable; update aborted.");
+                    }
+                }
+
+                // 若 Release 附带了 QuotaCapsule.exe.sha256，执行强制 SHA256 哈希比对
+                if (!string.IsNullOrEmpty(update.Sha256Url))
+                {
+                    string rawSha = FetchTrustedText(update.Sha256Url, 1024);
+                    string expectedSha = ParseExpectedSha256Hex(rawSha);
+                    string actualSha = ComputeFileSha256Hex(stagedNewExe);
+                    if (string.IsNullOrEmpty(expectedSha) || !string.Equals(expectedSha, actualSha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(stagedNewExe); } catch { }
+                        return I18n.T("下载文件 SHA256 校验未通过，已自动拦截并取消更新。", "SHA256 integrity check failed; update aborted.");
                     }
                 }
 
@@ -8182,7 +8329,7 @@ namespace AntigravityQuotaCapsule
                 {
                     writer.NewLine = "\n";
                     string line;
-                    while ((line = reader.ReadLine()) != null)
+                    while ((line = ReadBoundedLine(reader, 65536)) != null)
                     {
                         string trimmed = line.Trim();
                         if (trimmed.Length == 0) continue;
@@ -8392,6 +8539,32 @@ namespace AntigravityQuotaCapsule
                 else sb.Append(ch);
             }
             return sb.ToString();
+        }
+
+        public static string ReadBoundedLine(TextReader reader, int maxChars)
+        {
+            if (reader == null) return null;
+            var sb = new StringBuilder();
+            bool overflow = false;
+            int ch;
+            while ((ch = reader.Read()) != -1)
+            {
+                if (ch == '\n')
+                {
+                    return overflow ? "" : sb.ToString();
+                }
+                if (ch == '\r') continue;
+                if (sb.Length < maxChars)
+                {
+                    sb.Append((char)ch);
+                }
+                else
+                {
+                    overflow = true;
+                }
+            }
+            if (sb.Length == 0 && !overflow) return null;
+            return overflow ? "" : sb.ToString();
         }
 
         private static string ExtractJsonId(string json)
