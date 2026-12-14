@@ -288,7 +288,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "3.1.1";
+        public const string CurrentVersion = "3.1.2";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -3222,7 +3222,12 @@ namespace AntigravityQuotaCapsule
 
             _isDarkTheme = ReadSystemDarkTheme();
             _isVerticalLayout = IsSavedVerticalLayout(_activeClient);
-            _displayDensity = _prefs.ForceMicroMode ? DisplayDensity.Micro : DisplayDensity.Full;
+            if (_prefs.ForceMicroMode && !string.Equals(_prefs.VisualStyle, "micro", StringComparison.OrdinalIgnoreCase))
+            {
+                _prefs.VisualStyle = "micro";
+            }
+            _prefs.ForceMicroMode = IsMicroStyle();
+            _displayDensity = IsMicroStyle() ? DisplayDensity.Micro : DisplayDensity.Full;
             BuildVisualTree();
             BuildHoverCardPopup();
             BuildOnboardingPopup();
@@ -3717,6 +3722,7 @@ namespace AntigravityQuotaCapsule
             if (string.Equals(style, "mechanical", StringComparison.OrdinalIgnoreCase)) return "mechanical";
             if (string.Equals(style, "glass", StringComparison.OrdinalIgnoreCase)) return "glass";
             if (string.Equals(style, "terminal", StringComparison.OrdinalIgnoreCase)) return "terminal";
+            if (string.Equals(style, "micro", StringComparison.OrdinalIgnoreCase)) return "micro";
             return "ghost";
         }
 
@@ -3731,7 +3737,13 @@ namespace AntigravityQuotaCapsule
             if (cur == "ghost") return "mechanical";
             if (cur == "mechanical") return "glass";
             if (cur == "glass") return "terminal";
+            if (cur == "terminal") return "micro";
             return "ghost";
+        }
+
+        private bool IsMicroStyle()
+        {
+            return GetCurrentVisualStyle() == "micro";
         }
 
         private bool IsMechanicalStyle()
@@ -4130,27 +4142,18 @@ namespace AntigravityQuotaCapsule
             var mechItem = new WinForms.ToolStripMenuItem(I18n.T("精密刻度 (Mechanical)", "Mechanical LED"));
             var glassItem = new WinForms.ToolStripMenuItem(I18n.T("液态玻璃 (Glass)", "Liquid Glass"));
             var termItem = new WinForms.ToolStripMenuItem(I18n.T("极客终端 (Terminal)", "Retro Terminal"));
-            var microItem = new WinForms.ToolStripMenuItem(I18n.T("极微圆环（仅图标+圆环）", "Micro Rings (Icon Only)"));
+            var microItem = new WinForms.ToolStripMenuItem(I18n.T("极微圆环 (Micro Rings)", "Micro Rings"));
 
             ghostItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchVisualStyleAnimated("ghost")));
             mechItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchVisualStyleAnimated("mechanical")));
             glassItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchVisualStyleAnimated("glass")));
             termItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchVisualStyleAnimated("terminal")));
-            microItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
-            {
-                bool wantMicro = _displayDensity != DisplayDensity.Micro;
-                _prefs.ForceMicroMode = wantMicro;
-                SavePrefs();
-                _lastDensityChangeUtc = DateTime.UtcNow;
-                SetDisplayDensity(wantMicro ? DisplayDensity.Micro : DisplayDensity.Full, animate: true);
-                if (_hasLastTargetRect) PositionRelativeToRect(_lastTargetRect, _activeClient);
-            }));
+            microItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchVisualStyleAnimated("micro")));
 
             styleMenu.DropDownItems.Add(ghostItem);
             styleMenu.DropDownItems.Add(mechItem);
             styleMenu.DropDownItems.Add(glassItem);
             styleMenu.DropDownItems.Add(termItem);
-            styleMenu.DropDownItems.Add(new WinForms.ToolStripSeparator());
             styleMenu.DropDownItems.Add(microItem);
 
             var alwaysShowItem = new WinForms.ToolStripMenuItem(I18n.T("始终显示（切软件不隐藏）", "Always Visible"));
@@ -4199,7 +4202,7 @@ namespace AntigravityQuotaCapsule
                 mechItem.Checked = cur == "mechanical";
                 glassItem.Checked = cur == "glass";
                 termItem.Checked = cur == "terminal";
-                microItem.Checked = _displayDensity == DisplayDensity.Micro || _prefs.ForceMicroMode;
+                microItem.Checked = cur == "micro";
                 alwaysShowItem.Checked = _prefs.AlwaysShow;
             };
 
@@ -4442,7 +4445,7 @@ namespace AntigravityQuotaCapsule
 
             string[] tips = new string[]
             {
-                I18n.T("• 双击胶囊：循环切换 4 套视觉皮肤", "• Double-click: Cycle 4 visual skins"),
+                I18n.T("• 双击胶囊：循环切换 5 套视觉风格", "• Double-click: Cycle 5 visual styles"),
                 I18n.T("• 悬停 0.4s：查看满血重置倒计时与消耗预警", "• Hover 0.4s: Reset countdown & burn-rate"),
                 I18n.T("• 拖边竖排：找不到时点右下角托盘图标召回", "• Drag to edge: Vertical dock · Tray to locate")
             };
@@ -4949,7 +4952,13 @@ namespace AntigravityQuotaCapsule
 
             outOpacity.Completed += (s, e) =>
             {
+                bool wantMicro = normalized == "micro";
                 _prefs.VisualStyle = normalized;
+                _prefs.ForceMicroMode = wantMicro;
+                _displayDensity = wantMicro ? DisplayDensity.Micro : DisplayDensity.Full;
+                _lastDensityChangeUtc = DateTime.UtcNow;
+                _lastHeaderScanUtc = DateTime.MinValue;
+                _lastAutoDodgeUtc = DateTime.MinValue;
                 SavePrefs();
                 ApplyTheme();
                 RenderPools(force: true);
@@ -5122,20 +5131,12 @@ namespace AntigravityQuotaCapsule
 
             _microModeMenuItem = new MenuItem
             {
-                Header = I18n.T("极微圆环（仅图标+圆环）", "Micro Rings (Icon Only)"),
+                Header = I18n.T("极微圆环 (Micro Rings)", "Micro Rings"),
                 IsCheckable = true,
-                IsChecked = _prefs.ForceMicroMode,
+                IsChecked = curStyle == "micro",
                 Style = itemStyle
             };
-            _microModeMenuItem.Click += (s, e) =>
-            {
-                bool wantMicro = _displayDensity != DisplayDensity.Micro;
-                _prefs.ForceMicroMode = wantMicro;
-                SavePrefs();
-                _lastDensityChangeUtc = DateTime.UtcNow;
-                SetDisplayDensity(wantMicro ? DisplayDensity.Micro : DisplayDensity.Full, animate: true);
-                if (_hasLastTargetRect) PositionRelativeToRect(_lastTargetRect, _activeClient);
-            };
+            _microModeMenuItem.Click += (s, e) => SwitchVisualStyleAnimated("micro");
 
             _styleParentMenuItem = new MenuItem
             {
@@ -5146,7 +5147,6 @@ namespace AntigravityQuotaCapsule
             _styleParentMenuItem.Items.Add(_styleMechMenuItem);
             _styleParentMenuItem.Items.Add(_styleGlassMenuItem);
             _styleParentMenuItem.Items.Add(_styleTerminalMenuItem);
-            _styleParentMenuItem.Items.Add(CreateModernSeparator());
             _styleParentMenuItem.Items.Add(_microModeMenuItem);
 
             var alwaysShowItem = new MenuItem
@@ -5206,7 +5206,7 @@ namespace AntigravityQuotaCapsule
                 _styleMechMenuItem.IsChecked = openStyle == "mechanical";
                 if (_styleGlassMenuItem != null) _styleGlassMenuItem.IsChecked = openStyle == "glass";
                 if (_styleTerminalMenuItem != null) _styleTerminalMenuItem.IsChecked = openStyle == "terminal";
-                if (_microModeMenuItem != null) _microModeMenuItem.IsChecked = (_displayDensity == DisplayDensity.Micro);
+                if (_microModeMenuItem != null) _microModeMenuItem.IsChecked = openStyle == "micro";
 
                 if (_isUpdating)
                 {
