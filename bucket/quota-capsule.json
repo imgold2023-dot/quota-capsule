@@ -1,10 +1,10 @@
 {
-  "version": "3.1.0",
-  "description": "Lightweight (~173 KB) native Windows WPF floating HUD, system tray helper, and 4-client stdio MCP server displaying real-time remaining model quotas and reset countdowns for Antigravity 2.0, OpenAI Codex, VS Code (Copilot/Codex), and Claude Code.",
+  "version": "3.1.1",
+  "description": "Lightweight (~174 KB) native Windows WPF floating HUD, live quota system tray ring, and 4-client stdio MCP server displaying real-time remaining model quotas and reset countdowns for Antigravity 2.0, OpenAI Codex, VS Code (Copilot/Codex), and Claude Code.",
   "homepage": "https://github.com/imgold2023-dot/quota-capsule",
   "license": "MIT",
-  "url": "https://github.com/imgold2023-dot/quota-capsule/releases/download/v3.1.0/QuotaCapsule.exe",
-  "hash": "49088061ba2d8703e2af86d1261c1387d5162487aec891ad065b71fe44407179",
+  "url": "https://github.com/imgold2023-dot/quota-capsule/releases/download/v3.1.1/QuotaCapsule.exe",
+  "hash": "5a11b39cbac58f9318e3f909745b2b5622c78519f60792702090ce1da6e1414c",
   "bin": "QuotaCapsule.exe",
   "shortcuts": [
     [

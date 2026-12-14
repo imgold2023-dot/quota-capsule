@@ -288,7 +288,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "3.1.0";
+        public const string CurrentVersion = "3.1.1";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -3189,6 +3189,7 @@ namespace AntigravityQuotaCapsule
 
         private WinForms.NotifyIcon _trayIcon;
         private IntPtr _trayIconHandle = IntPtr.Zero;
+        private int _lastTrayIconPercent = -2;
         private WinForms.ContextMenuStrip _trayMenu;
         private Popup _onboardingPopup;
         private Border _onboardingBorder;
@@ -3971,9 +3972,13 @@ namespace AntigravityQuotaCapsule
             try
             {
                 _trayMenu = BuildTrayContextMenu();
+                IntPtr initHandle;
+                Drawing.Icon initIcon = CreateCapsuleTrayIcon(-1, out initHandle);
+                _trayIconHandle = initHandle;
+                _lastTrayIconPercent = -1;
                 _trayIcon = new WinForms.NotifyIcon
                 {
-                    Icon = CreateCapsuleTrayIcon(),
+                    Icon = initIcon,
                     Text = "Quota Capsule v" + UpdateChecker.CurrentVersion,
                     ContextMenuStrip = _trayMenu,
                     Visible = true
@@ -3996,7 +4001,8 @@ namespace AntigravityQuotaCapsule
             }
         }
 
-        private Drawing.Icon CreateCapsuleTrayIcon()
+        // 根据实时剩余额度百分比（0~100，-1 表示待机/加载中）动态绘制抗锯齿托盘进度圆环
+        private Drawing.Icon CreateCapsuleTrayIcon(int percent, out IntPtr iconHandle)
         {
             using (var bmp = new Drawing.Bitmap(32, 32, Drawing.Imaging.PixelFormat.Format32bppArgb))
             using (var g = Drawing.Graphics.FromImage(bmp))
@@ -4016,22 +4022,89 @@ namespace AntigravityQuotaCapsule
                     g.DrawEllipse(trackPen, 5, 5, 22, 22);
                 }
 
-                // 翡翠绿能量主弧（模拟 80% 满血进度圆环）
-                using (var emeraldPen = new Drawing.Pen(Drawing.Color.FromArgb(255, 52, 211, 153), 3.0f))
+                Drawing.Color arcColor;
+                Drawing.Color dotColor;
+                if (percent < 0)
                 {
-                    emeraldPen.StartCap = Drawing.Drawing2D.LineCap.Round;
-                    emeraldPen.EndCap = Drawing.Drawing2D.LineCap.Round;
-                    g.DrawArc(emeraldPen, 5, 5, 22, 22, -90, 275);
+                    // 待机/加载中：柔和天蓝色
+                    arcColor = Drawing.Color.FromArgb(220, 96, 165, 250);
+                    dotColor = Drawing.Color.FromArgb(255, 148, 163, 184);
+                }
+                else if (percent < 20)
+                {
+                    // 告急 (<20%)：暖珊瑚红
+                    arcColor = Drawing.Color.FromArgb(255, 248, 113, 113);
+                    dotColor = Drawing.Color.FromArgb(255, 248, 113, 113);
+                }
+                else if (percent < 50)
+                {
+                    // 偏低 (20%~49%)：琥珀黄
+                    arcColor = Drawing.Color.FromArgb(255, 251, 191, 36);
+                    dotColor = Drawing.Color.FromArgb(255, 251, 191, 36);
+                }
+                else
+                {
+                    // 充裕 (>=50%)：翡翠绿 + 中心柔蓝星点
+                    arcColor = Drawing.Color.FromArgb(255, 52, 211, 153);
+                    dotColor = Drawing.Color.FromArgb(255, 96, 165, 250);
                 }
 
-                // 中心柔蓝星点（呼应品牌胶囊徽标）
-                using (var dotBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(255, 96, 165, 250)))
+                if (percent < 0 || percent >= 100)
+                {
+                    using (var fullPen = new Drawing.Pen(arcColor, 3.0f))
+                    {
+                        g.DrawEllipse(fullPen, 5, 5, 22, 22);
+                    }
+                }
+                else if (percent > 0)
+                {
+                    float sweep = Math.Max(6f, Math.Min(354f, percent * 3.6f));
+                    using (var arcPen = new Drawing.Pen(arcColor, 3.0f))
+                    {
+                        arcPen.StartCap = Drawing.Drawing2D.LineCap.Round;
+                        arcPen.EndCap = Drawing.Drawing2D.LineCap.Round;
+                        g.DrawArc(arcPen, 5, 5, 22, 22, -90f, sweep);
+                    }
+                }
+
+                // 中心状态星点
+                using (var dotBrush = new Drawing.SolidBrush(dotColor))
                 {
                     g.FillEllipse(dotBrush, 12.5f, 12.5f, 7f, 7f);
                 }
 
-                _trayIconHandle = bmp.GetHicon();
-                return Drawing.Icon.FromHandle(_trayIconHandle);
+                iconHandle = bmp.GetHicon();
+                return Drawing.Icon.FromHandle(iconHandle);
+            }
+        }
+
+        private void UpdateTrayIconForPercent(int percent)
+        {
+            if (_trayIcon == null) return;
+            int clamped = percent < 0 ? -1 : Math.Max(0, Math.Min(100, percent));
+            if (clamped == _lastTrayIconPercent) return;
+            try
+            {
+                IntPtr newHandle;
+                Drawing.Icon newIcon = CreateCapsuleTrayIcon(clamped, out newHandle);
+                Drawing.Icon oldIcon = _trayIcon.Icon;
+                IntPtr oldHandle = _trayIconHandle;
+
+                _trayIcon.Icon = newIcon;
+                _trayIconHandle = newHandle;
+                _lastTrayIconPercent = clamped;
+
+                if (oldIcon != null)
+                {
+                    try { oldIcon.Dispose(); } catch { }
+                }
+                if (oldHandle != IntPtr.Zero)
+                {
+                    try { NativeMethods.DestroyIcon(oldHandle); } catch { }
+                }
+            }
+            catch
+            {
             }
         }
 
@@ -4194,21 +4267,28 @@ namespace AntigravityQuotaCapsule
             try
             {
                 string tip = "Quota Capsule v" + UpdateChecker.CurrentVersion;
+                int minPct = -1;
                 QuotaSnapshot snap = GetSnapshotForClient(_activeClient);
                 if (snap != null && snap.Ok && snap.Pools != null && snap.Pools.Count > 0)
                 {
                     var sb = new StringBuilder();
                     sb.Append("Quota Capsule · ");
-                    for (int i = 0; i < Math.Min(2, snap.Pools.Count); i++)
+                    for (int i = 0; i < snap.Pools.Count; i++)
                     {
-                        if (i > 0) sb.Append(" | ");
-                        sb.Append(snap.Pools[i].Name).Append(" ").Append(snap.Pools[i].RemainingPercent).Append("%");
+                        int pct = snap.Pools[i].RemainingPercent;
+                        if (minPct < 0 || pct < minPct) minPct = pct;
+                        if (i < 2)
+                        {
+                            if (i > 0) sb.Append(" | ");
+                            sb.Append(snap.Pools[i].Name).Append(" ").Append(pct).Append("%");
+                        }
                     }
                     tip = sb.ToString();
                 }
                 // NotifyIcon.Text 最长限制 63 字符
                 if (tip.Length > 63) tip = tip.Substring(0, 60) + "...";
                 _trayIcon.Text = tip;
+                UpdateTrayIconForPercent(minPct);
             }
             catch
             {
