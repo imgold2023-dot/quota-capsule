@@ -1,0 +1,77 @@
+name: macOS Build, Test & Visual Preview
+
+on:
+  push:
+    branches: ["feat/macos-mvp", "main"]
+    paths:
+      - "macos/**"
+      - ".github/workflows/macos-ci.yml"
+  pull_request:
+    paths:
+      - "macos/**"
+      - ".github/workflows/macos-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-test-macos:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift & macOS environment
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Run Swift unit tests (4-client parsers, burn rate, MCP protocol)
+        working-directory: macos
+        run: swift test -v
+
+      - name: Build macOS release binary
+        working-directory: macos
+        run: |
+          swift build -c release
+          ls -lh .build/release/QuotaCapsule
+
+      - name: Verify live MCP stdio handshake on built macOS binary
+        working-directory: macos
+        run: |
+          python3 - <<'PY'
+          import subprocess, json, sys
+
+          p = subprocess.Popen(
+              [".build/release/QuotaCapsule", "--mcp-launcher"],
+              stdin=subprocess.PIPE,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              text=True,
+          )
+          for req in [
+              {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+              {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+              {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_capsule_status", "arguments": {}}},
+          ]:
+              p.stdin.write(json.dumps(req) + "\n")
+              p.stdin.flush()
+              line = p.stdout.readline().strip()
+              print("MCP_RESP:", line)
+              data = json.loads(line)
+              assert data["id"] == req["id"], f"ID mismatch: {data}"
+          p.terminate()
+          print("PASS: macOS binary MCP stdio handshake verified")
+          PY
+
+      - name: Render 2x macOS visual showcase PNG on cloud Mac
+        working-directory: macos
+        run: |
+          mkdir -p preview_artifacts
+          .build/release/QuotaCapsule --render-preview ./preview_artifacts
+          ls -lh preview_artifacts/
+
+      - name: Upload macOS 2x visual preview artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-visual-preview
+          path: macos/preview_artifacts/*.png
+          retention-days: 14
