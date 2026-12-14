@@ -26,6 +26,8 @@ Start-Sleep -Milliseconds 400
   /reference:"$wpfDir\WindowsBase.dll" `
   /reference:System.Xaml.dll `
   /reference:System.Runtime.Serialization.dll `
+  /reference:System.Windows.Forms.dll `
+  /reference:System.Drawing.dll `
   $src
 
 if ($LASTEXITCODE -ne 0) {

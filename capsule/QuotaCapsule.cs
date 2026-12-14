@@ -21,6 +21,8 @@ using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using WinForms = System.Windows.Forms;
+using Drawing = System.Drawing;
 
 namespace AntigravityQuotaCapsule
 {
@@ -85,6 +87,7 @@ namespace AntigravityQuotaCapsule
     {
         public static HostClient MockHost = HostClient.None;
         public static string MockDataPath = null;
+        public static bool ForceShowOnboarding = false;
     }
 
     [DataContract]
@@ -285,7 +288,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "3.0.1";
+        public const string CurrentVersion = "3.1.0";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -727,6 +730,9 @@ namespace AntigravityQuotaCapsule
         [DataMember(Name = "forceMicroMode")]
         public bool ForceMicroMode { get; set; }
 
+        [DataMember(Name = "hasSeenOnboarding")]
+        public bool HasSeenOnboarding { get; set; }
+
         public static CapsulePrefs CreateDefault()
         {
             return new CapsulePrefs
@@ -746,6 +752,8 @@ namespace AntigravityQuotaCapsule
 
     internal static class NativeMethods
     {
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool DestroyIcon(IntPtr hIcon);
         public const int GWL_EXSTYLE = -20;
         public const int WS_EX_TRANSPARENT = 0x00000020;
         public const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -3179,6 +3187,17 @@ namespace AntigravityQuotaCapsule
         private readonly DispatcherTimer _windowTrackTimer;
         private readonly DispatcherTimer _housekeepingTimer;
 
+        private WinForms.NotifyIcon _trayIcon;
+        private IntPtr _trayIconHandle = IntPtr.Zero;
+        private WinForms.ContextMenuStrip _trayMenu;
+        private Popup _onboardingPopup;
+        private Border _onboardingBorder;
+        private StackPanel _onboardingContent;
+        private TranslateTransform _onboardingTranslate;
+        private DispatcherTimer _onboardingDelayTimer;
+        private DispatcherTimer _onboardingAutoHideTimer;
+        private bool _onboardingShownThisSession = false;
+
         public CapsuleWindow()
         {
             string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -3205,7 +3224,10 @@ namespace AntigravityQuotaCapsule
             _displayDensity = _prefs.ForceMicroMode ? DisplayDensity.Micro : DisplayDensity.Full;
             BuildVisualTree();
             BuildHoverCardPopup();
+            BuildOnboardingPopup();
             BuildContextMenu();
+            InitializeTrayIcon();
+            ScheduleOnboardingIfNeeded();
 
             SourceInitialized += OnSourceInitialized;
             Closed += OnWindowClosed;
@@ -3575,6 +3597,8 @@ namespace AntigravityQuotaCapsule
         private void OnWindowClosed(object sender, EventArgs e)
         {
             HideHoverCard(immediate: true);
+            DismissOnboardingCard(persist: false);
+            DisposeTrayIcon();
             StopSnapAnimation();
             if (_liquidOverlay != null)
             {
@@ -3940,6 +3964,508 @@ namespace AntigravityQuotaCapsule
             };
         }
 
+        // ========== 系统托盘图标（零外部 .ico 依赖，单击召回/右键全菜单联动） ==========
+        private void InitializeTrayIcon()
+        {
+            if (MockSandboxConfig.MockHost != HostClient.None) return;
+            try
+            {
+                _trayMenu = BuildTrayContextMenu();
+                _trayIcon = new WinForms.NotifyIcon
+                {
+                    Icon = CreateCapsuleTrayIcon(),
+                    Text = "Quota Capsule v" + UpdateChecker.CurrentVersion,
+                    ContextMenuStrip = _trayMenu,
+                    Visible = true
+                };
+                _trayIcon.MouseClick += (s, e) =>
+                {
+                    if (e.Button == WinForms.MouseButtons.Left)
+                    {
+                        Dispatcher.BeginInvoke(new Action(RecallCapsuleFromTray));
+                    }
+                };
+                _trayIcon.DoubleClick += (s, e) =>
+                {
+                    Dispatcher.BeginInvoke(new Action(RecallCapsuleFromTray));
+                };
+                UpdateTrayTooltip();
+            }
+            catch
+            {
+            }
+        }
+
+        private Drawing.Icon CreateCapsuleTrayIcon()
+        {
+            using (var bmp = new Drawing.Bitmap(32, 32, Drawing.Imaging.PixelFormat.Format32bppArgb))
+            using (var g = Drawing.Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.Clear(Drawing.Color.Transparent);
+
+                // 深色半透明底圆，确保在浅色与深色 Windows 任务栏上都清晰锐利
+                using (var bgBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(238, 17, 22, 30)))
+                {
+                    g.FillEllipse(bgBrush, 2, 2, 28, 28);
+                }
+
+                // 外圈低饱和微光轨道
+                using (var trackPen = new Drawing.Pen(Drawing.Color.FromArgb(85, 148, 163, 184), 2.8f))
+                {
+                    g.DrawEllipse(trackPen, 5, 5, 22, 22);
+                }
+
+                // 翡翠绿能量主弧（模拟 80% 满血进度圆环）
+                using (var emeraldPen = new Drawing.Pen(Drawing.Color.FromArgb(255, 52, 211, 153), 3.0f))
+                {
+                    emeraldPen.StartCap = Drawing.Drawing2D.LineCap.Round;
+                    emeraldPen.EndCap = Drawing.Drawing2D.LineCap.Round;
+                    g.DrawArc(emeraldPen, 5, 5, 22, 22, -90, 275);
+                }
+
+                // 中心柔蓝星点（呼应品牌胶囊徽标）
+                using (var dotBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(255, 96, 165, 250)))
+                {
+                    g.FillEllipse(dotBrush, 12.5f, 12.5f, 7f, 7f);
+                }
+
+                _trayIconHandle = bmp.GetHicon();
+                return Drawing.Icon.FromHandle(_trayIconHandle);
+            }
+        }
+
+        private WinForms.ContextMenuStrip BuildTrayContextMenu()
+        {
+            var menu = new WinForms.ContextMenuStrip();
+
+            var locateItem = new WinForms.ToolStripMenuItem(I18n.T("召回并重置胶囊位置", "Locate & Reset Capsule"));
+            locateItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(RecallCapsuleFromTray));
+
+            var refreshItem = new WinForms.ToolStripMenuItem(I18n.T("立即刷新额度", "Refresh Now"));
+            refreshItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                ThreadPool.QueueUserWorkItem(_ => _codexLiveClient.ResetProcess());
+                _agPollSignal.Set();
+                _codexPollSignal.Set();
+                _claudePollSignal.Set();
+                _copilotPollSignal.Set();
+            }));
+
+            var styleMenu = new WinForms.ToolStripMenuItem(I18n.T("外观风格", "Appearance"));
+            var ghostItem = new WinForms.ToolStripMenuItem(I18n.T("无界融屏 (Ghost)", "Ghost HUD"));
+            var mechItem = new WinForms.ToolStripMenuItem(I18n.T("精密刻度 (Mechanical)", "Mechanical LED"));
+            var glassItem = new WinForms.ToolStripMenuItem(I18n.T("液态玻璃 (Glass)", "Liquid Glass"));
+            var termItem = new WinForms.ToolStripMenuItem(I18n.T("极客终端 (Terminal)", "Retro Terminal"));
+            var microItem = new WinForms.ToolStripMenuItem(I18n.T("极微圆环（仅图标+圆环）", "Micro Rings (Icon Only)"));
+
+            ghostItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchVisualStyleAnimated("ghost")));
+            mechItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchVisualStyleAnimated("mechanical")));
+            glassItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchVisualStyleAnimated("glass")));
+            termItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchVisualStyleAnimated("terminal")));
+            microItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                bool wantMicro = _displayDensity != DisplayDensity.Micro;
+                _prefs.ForceMicroMode = wantMicro;
+                SavePrefs();
+                _lastDensityChangeUtc = DateTime.UtcNow;
+                SetDisplayDensity(wantMicro ? DisplayDensity.Micro : DisplayDensity.Full, animate: true);
+                if (_hasLastTargetRect) PositionRelativeToRect(_lastTargetRect, _activeClient);
+            }));
+
+            styleMenu.DropDownItems.Add(ghostItem);
+            styleMenu.DropDownItems.Add(mechItem);
+            styleMenu.DropDownItems.Add(glassItem);
+            styleMenu.DropDownItems.Add(termItem);
+            styleMenu.DropDownItems.Add(new WinForms.ToolStripSeparator());
+            styleMenu.DropDownItems.Add(microItem);
+
+            var alwaysShowItem = new WinForms.ToolStripMenuItem(I18n.T("始终显示（切软件不隐藏）", "Always Visible"));
+            alwaysShowItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _prefs.AlwaysShow = !_prefs.AlwaysShow;
+                SavePrefs();
+                SyncWindowVisibilityAndPosition();
+            }));
+
+            var guideItem = new WinForms.ToolStripMenuItem(I18n.T("显示使用指引", "Show Quick Guide"));
+            guideItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                RecallCapsuleFromTray();
+                ShowOnboardingCard();
+            }));
+
+            var updateItem = new WinForms.ToolStripMenuItem(I18n.T("检查更新 (v", "Check for Updates (v") + UpdateChecker.CurrentVersion + ")");
+            updateItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(HandleUpdateMenuClick));
+
+            var feedbackItem = new WinForms.ToolStripMenuItem(I18n.T("GitHub 反馈与主页", "GitHub Feedback"));
+            feedbackItem.Click += (s, e) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "https://github.com/imgold2023-dot/quota-capsule/issues",
+                        UseShellExecute = true
+                    });
+                }
+                catch { }
+            };
+
+            var exitItem = new WinForms.ToolStripMenuItem(I18n.T("退出额度胶囊", "Quit Quota Capsule"));
+            exitItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                ManualExitGuard.RecordManualExit();
+                Application.Current.Shutdown();
+            }));
+
+            menu.Opening += (s, e) =>
+            {
+                string cur = GetCurrentVisualStyle();
+                ghostItem.Checked = cur == "ghost";
+                mechItem.Checked = cur == "mechanical";
+                glassItem.Checked = cur == "glass";
+                termItem.Checked = cur == "terminal";
+                microItem.Checked = _displayDensity == DisplayDensity.Micro || _prefs.ForceMicroMode;
+                alwaysShowItem.Checked = _prefs.AlwaysShow;
+            };
+
+            menu.Items.Add(locateItem);
+            menu.Items.Add(refreshItem);
+            menu.Items.Add(styleMenu);
+            menu.Items.Add(alwaysShowItem);
+            menu.Items.Add(guideItem);
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add(updateItem);
+            menu.Items.Add(feedbackItem);
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add(exitItem);
+
+            return menu;
+        }
+
+        private void RecallCapsuleFromTray()
+        {
+            try
+            {
+                ResetCurrentClientPosition();
+                if (Visibility != Visibility.Visible)
+                {
+                    Visibility = Visibility.Visible;
+                }
+                // 如果当前未打开任何宿主窗口，把胶囊放到主屏右上安全区并提示一次，避免用户点击托盘后仍然看不到
+                if (!_hasLastTargetRect)
+                {
+                    Rect work = SystemParameters.WorkArea;
+                    UpdateLayout();
+                    double w = ActualWidth > 10 ? ActualWidth : 220;
+                    Left = Math.Max(work.Left + 16, work.Right - w - 120);
+                    Top = work.Top + 12;
+                }
+                Topmost = true;
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    NativeMethods.SetWindowPos(
+                        hwnd,
+                        NativeMethods.HWND_TOPMOST,
+                        0, 0, 0, 0,
+                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+                }
+
+                // 轻柔脉冲高亮一下，让视线瞬间锁定胶囊位置
+                if (_capsuleBorder != null)
+                {
+                    var pulse = new DoubleAnimation(0.35, 1.0, TimeSpan.FromMilliseconds(320))
+                    {
+                        EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                    };
+                    _capsuleBorder.BeginAnimation(UIElement.OpacityProperty, pulse);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void UpdateTrayTooltip()
+        {
+            if (_trayIcon == null) return;
+            try
+            {
+                string tip = "Quota Capsule v" + UpdateChecker.CurrentVersion;
+                QuotaSnapshot snap = GetSnapshotForClient(_activeClient);
+                if (snap != null && snap.Ok && snap.Pools != null && snap.Pools.Count > 0)
+                {
+                    var sb = new StringBuilder();
+                    sb.Append("Quota Capsule · ");
+                    for (int i = 0; i < Math.Min(2, snap.Pools.Count); i++)
+                    {
+                        if (i > 0) sb.Append(" | ");
+                        sb.Append(snap.Pools[i].Name).Append(" ").Append(snap.Pools[i].RemainingPercent).Append("%");
+                    }
+                    tip = sb.ToString();
+                }
+                // NotifyIcon.Text 最长限制 63 字符
+                if (tip.Length > 63) tip = tip.Substring(0, 60) + "...";
+                _trayIcon.Text = tip;
+            }
+            catch
+            {
+            }
+        }
+
+        private void DisposeTrayIcon()
+        {
+            try
+            {
+                if (_trayIcon != null)
+                {
+                    _trayIcon.Visible = false;
+                    _trayIcon.Dispose();
+                    _trayIcon = null;
+                }
+                if (_trayMenu != null)
+                {
+                    _trayMenu.Dispose();
+                    _trayMenu = null;
+                }
+                if (_trayIconHandle != IntPtr.Zero)
+                {
+                    NativeMethods.DestroyIcon(_trayIconHandle);
+                    _trayIconHandle = IntPtr.Zero;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        // ========== 首次启动轻引导卡（3 条手势亮点，仅弹一次，零打扰自动淡出） ==========
+        private void BuildOnboardingPopup()
+        {
+            _onboardingTranslate = new TranslateTransform(0, 0);
+            _onboardingContent = new StackPanel { Orientation = Orientation.Vertical };
+
+            _onboardingBorder = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(13, 10, 13, 10),
+                MaxWidth = 312,
+                Margin = new Thickness(6, 4, 6, 8),
+                SnapsToDevicePixels = true,
+                RenderTransform = _onboardingTranslate,
+                Child = _onboardingContent,
+                Effect = new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 16,
+                    ShadowDepth = 4,
+                    Opacity = 0.34,
+                    Direction = 270
+                }
+            };
+
+            _onboardingPopup = new Popup
+            {
+                Child = _onboardingBorder,
+                PlacementTarget = _capsuleBorder,
+                Placement = PlacementMode.Bottom,
+                VerticalOffset = 8,
+                AllowsTransparency = true,
+                Focusable = false,
+                StaysOpen = true,
+                PopupAnimation = PopupAnimation.None
+            };
+            if (_outerGrid != null)
+            {
+                _outerGrid.Children.Add(_onboardingPopup);
+            }
+
+            _onboardingDelayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+            _onboardingDelayTimer.Tick += (s, e) =>
+            {
+                _onboardingDelayTimer.Stop();
+                if (!_onboardingShownThisSession && Visibility == Visibility.Visible)
+                {
+                    ShowOnboardingCard();
+                }
+            };
+
+            _onboardingAutoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            _onboardingAutoHideTimer.Tick += (s, e) =>
+            {
+                _onboardingAutoHideTimer.Stop();
+                DismissOnboardingCard(persist: true);
+            };
+        }
+
+        private void ScheduleOnboardingIfNeeded()
+        {
+            if (MockSandboxConfig.ForceShowOnboarding)
+            {
+                if (_onboardingDelayTimer != null)
+                {
+                    _onboardingDelayTimer.Interval = TimeSpan.FromMilliseconds(220);
+                    _onboardingDelayTimer.Start();
+                }
+                return;
+            }
+            if (MockSandboxConfig.MockHost != HostClient.None) return;
+            if (_prefs != null && _prefs.HasSeenOnboarding) return;
+            if (_onboardingDelayTimer != null)
+            {
+                _onboardingDelayTimer.Start();
+            }
+        }
+
+        private void PopulateOnboardingCard()
+        {
+            if (_onboardingContent == null || _onboardingBorder == null) return;
+            _onboardingContent.Children.Clear();
+
+            bool dark = _isDarkTheme;
+            _onboardingBorder.Background = new SolidColorBrush(dark
+                ? Color.FromArgb(242, 22, 25, 32)
+                : Color.FromArgb(246, 252, 253, 255));
+            _onboardingBorder.BorderBrush = new SolidColorBrush(dark
+                ? Color.FromArgb(72, 96, 165, 250)
+                : Color.FromArgb(65, 59, 130, 246));
+
+            var titleBrush = new SolidColorBrush(dark ? Color.FromRgb(241, 245, 249) : Color.FromRgb(15, 23, 42));
+            var bodyBrush = new SolidColorBrush(dark ? Color.FromRgb(203, 213, 225) : Color.FromRgb(51, 65, 85));
+            var accentBrush = new SolidColorBrush(dark ? Color.FromRgb(96, 165, 250) : Color.FromRgb(37, 99, 235));
+            var subBrush = new SolidColorBrush(dark ? Color.FromRgb(148, 163, 184) : Color.FromRgb(100, 116, 139));
+
+            var titleRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 6) };
+            var verTag = new TextBlock
+            {
+                Text = "v" + UpdateChecker.CurrentVersion,
+                FontSize = 10,
+                FontFamily = new FontFamily("Segoe UI"),
+                Foreground = accentBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(verTag, Dock.Right);
+            titleRow.Children.Add(verTag);
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = I18n.T("✨ Quota Capsule 已就绪", "✨ Quota Capsule Ready"),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                FontFamily = new FontFamily("Segoe UI"),
+                Foreground = titleBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            _onboardingContent.Children.Add(titleRow);
+
+            string[] tips = new string[]
+            {
+                I18n.T("• 双击胶囊：循环切换 4 套视觉皮肤", "• Double-click: Cycle 4 visual skins"),
+                I18n.T("• 悬停 0.4s：查看满血重置倒计时与消耗预警", "• Hover 0.4s: Reset countdown & burn-rate"),
+                I18n.T("• 拖边竖排：找不到时点右下角托盘图标召回", "• Drag to edge: Vertical dock · Tray to locate")
+            };
+            for (int i = 0; i < tips.Length; i++)
+            {
+                _onboardingContent.Children.Add(new TextBlock
+                {
+                    Text = tips[i],
+                    FontSize = 10.5,
+                    FontFamily = new FontFamily("Segoe UI"),
+                    Foreground = bodyBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, i == 0 ? 0 : 3, 0, 0)
+                });
+            }
+
+            var footer = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 8, 0, 0) };
+            var gotItBtn = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 3, 10, 3),
+                Background = new SolidColorBrush(dark ? Color.FromArgb(46, 96, 165, 250) : Color.FromArgb(30, 37, 99, 235)),
+                BorderBrush = new SolidColorBrush(dark ? Color.FromArgb(90, 96, 165, 250) : Color.FromArgb(75, 37, 99, 235)),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                Child = new TextBlock
+                {
+                    Text = I18n.T("知道了", "Got it"),
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    FontFamily = new FontFamily("Segoe UI"),
+                    Foreground = accentBrush
+                }
+            };
+            gotItBtn.MouseLeftButtonDown += (s, e) =>
+            {
+                e.Handled = true;
+                DismissOnboardingCard(persist: true);
+            };
+            DockPanel.SetDock(gotItBtn, Dock.Right);
+            footer.Children.Add(gotItBtn);
+            footer.Children.Add(new TextBlock
+            {
+                Text = I18n.T("右键胶囊可调更多设置", "Right-click for more options"),
+                FontSize = 9.5,
+                FontFamily = new FontFamily("Segoe UI"),
+                Foreground = subBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            _onboardingContent.Children.Add(footer);
+        }
+
+        private void ShowOnboardingCard()
+        {
+            if (_onboardingPopup == null || _onboardingBorder == null) return;
+            HideHoverCard(immediate: true);
+            PopulateOnboardingCard();
+
+            Rect workArea = SystemParameters.WorkArea;
+            bool flipAbove = (Top + ActualHeight + 150) > workArea.Bottom;
+            _onboardingPopup.Placement = flipAbove ? PlacementMode.Top : PlacementMode.Bottom;
+            _onboardingPopup.VerticalOffset = flipAbove ? -8 : 8;
+
+            _onboardingBorder.BeginAnimation(UIElement.OpacityProperty, null);
+            _onboardingTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            _onboardingBorder.Opacity = 0.0;
+            _onboardingTranslate.Y = flipAbove ? 6.0 : -6.0;
+            _onboardingPopup.IsOpen = true;
+            _onboardingShownThisSession = true;
+
+            var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            };
+            var slideIn = new DoubleAnimation(flipAbove ? 6.0 : -6.0, 0.0, TimeSpan.FromMilliseconds(240))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            _onboardingBorder.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+            _onboardingTranslate.BeginAnimation(TranslateTransform.YProperty, slideIn);
+
+            if (!MockSandboxConfig.ForceShowOnboarding && _onboardingAutoHideTimer != null)
+            {
+                _onboardingAutoHideTimer.Stop();
+                _onboardingAutoHideTimer.Start();
+            }
+        }
+
+        private void DismissOnboardingCard(bool persist)
+        {
+            if (_onboardingDelayTimer != null) _onboardingDelayTimer.Stop();
+            if (_onboardingAutoHideTimer != null) _onboardingAutoHideTimer.Stop();
+            if (persist && _prefs != null && !_prefs.HasSeenOnboarding && MockSandboxConfig.MockHost == HostClient.None)
+            {
+                _prefs.HasSeenOnboarding = true;
+                SavePrefs();
+            }
+            if (_onboardingPopup != null && _onboardingPopup.IsOpen)
+            {
+                _onboardingPopup.IsOpen = false;
+            }
+        }
+
         private void ScheduleHoverCardShow()
         {
             if (_isDragging || (_contextMenu != null && _contextMenu.IsOpen)) return;
@@ -3951,6 +4477,7 @@ namespace AntigravityQuotaCapsule
         private void ShowHoverCard()
         {
             if (_hoverCardPopup == null || _hoverCardBorder == null) return;
+            DismissOnboardingCard(persist: true);
             PopulateHoverCard();
 
             _hoverCardBorder.BeginAnimation(UIElement.OpacityProperty, null);
@@ -4385,6 +4912,59 @@ namespace AntigravityQuotaCapsule
             _capsuleTranslate.BeginAnimation(TranslateTransform.YProperty, outY);
         }
 
+        private void ResetCurrentClientPosition()
+        {
+            if (_activeClient == HostClient.Codex)
+            {
+                _prefs.CodexOffsetFromRight = 160;
+                _prefs.CodexOffsetFromTop = 6;
+                _prefs.HasCodexOffset = true;
+                _prefs.CodexDockEdgeName = "Top";
+            }
+            else if (_activeClient == HostClient.ClaudeCode)
+            {
+                _prefs.ClaudeOffsetFromRight = 160;
+                _prefs.ClaudeOffsetFromTop = 6;
+                _prefs.HasClaudeOffset = true;
+                _prefs.ClaudeDockEdgeName = "Top";
+            }
+            else if (_activeClient == HostClient.Copilot)
+            {
+                _prefs.CopilotOffsetFromRight = 160;
+                _prefs.CopilotOffsetFromTop = 6;
+                _prefs.HasCopilotOffset = true;
+                _prefs.CopilotDockEdgeName = "Top";
+            }
+            else
+            {
+                _prefs.OffsetFromRight = 160;
+                _prefs.OffsetFromTop = 6;
+                _prefs.DockEdgeName = "Top";
+            }
+            SetVerticalLayout(false, animate: false);
+            _hasAutoDodgeTarget = false;
+            _hasAutoDodgeTargetY = false;
+            _needsSolidBackdrop = false;
+            _consecutiveDodges = 0;
+            _lastHeaderScanUtc = DateTime.MinValue;
+            _lastAutoDodgeUtc = DateTime.MinValue;
+            _lastDensityChangeUtc = DateTime.MinValue;
+            _lastManualDragUtc = DateTime.MinValue;
+            SetDisplayDensity(_prefs.ForceMicroMode ? DisplayDensity.Micro : DisplayDensity.Full, animate: false);
+            UpdateLayout();
+            SavePrefs();
+            SyncWindowVisibilityAndPosition();
+
+            // 右键菜单或托盘菜单完全收起后，强制立即执行一次无冷却顶栏避让扫描，
+            // 确保重置后的默认位置若落入标题/按钮区能瞬间自动滑入干净空白区或切极微圆环
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                _lastHeaderScanUtc = DateTime.MinValue;
+                _lastAutoDodgeUtc = DateTime.MinValue;
+                SyncWindowVisibilityAndPosition();
+            }));
+        }
+
         private void BuildContextMenu()
         {
             var menu = new ContextMenu
@@ -4504,43 +5084,7 @@ namespace AntigravityQuotaCapsule
             };
 
             var resetPosItem = new MenuItem { Header = I18n.T("重置当前窗口位置", "Reset Position"), Style = itemStyle };
-            resetPosItem.Click += (s, e) =>
-            {
-                if (_activeClient == HostClient.Codex)
-                {
-                    _prefs.CodexOffsetFromRight = 160;
-                    _prefs.CodexOffsetFromTop = 6;
-                    _prefs.HasCodexOffset = true;
-                    _prefs.CodexDockEdgeName = "Top";
-                }
-                else if (_activeClient == HostClient.ClaudeCode)
-                {
-                    _prefs.ClaudeOffsetFromRight = 160;
-                    _prefs.ClaudeOffsetFromTop = 6;
-                    _prefs.HasClaudeOffset = true;
-                    _prefs.ClaudeDockEdgeName = "Top";
-                }
-                else if (_activeClient == HostClient.Copilot)
-                {
-                    _prefs.CopilotOffsetFromRight = 160;
-                    _prefs.CopilotOffsetFromTop = 6;
-                    _prefs.HasCopilotOffset = true;
-                    _prefs.CopilotDockEdgeName = "Top";
-                }
-                else
-                {
-                    _prefs.OffsetFromRight = 160;
-                    _prefs.OffsetFromTop = 6;
-                    _prefs.DockEdgeName = "Top";
-                }
-                SetVerticalLayout(false, animate: true);
-                _hasAutoDodgeTarget = false;
-                _hasAutoDodgeTargetY = false;
-                _needsSolidBackdrop = false;
-                _displayDensity = _prefs.ForceMicroMode ? DisplayDensity.Micro : DisplayDensity.Full;
-                SavePrefs();
-                SyncWindowVisibilityAndPosition();
-            };
+            resetPosItem.Click += (s, e) => ResetCurrentClientPosition();
 
             _updateMenuItem = new MenuItem
             {
@@ -4550,7 +5094,11 @@ namespace AntigravityQuotaCapsule
             _updateMenuItem.Click += (s, e) => HandleUpdateMenuClick();
 
             var exitItem = new MenuItem { Header = I18n.T("退出额度胶囊", "Quit Quota Capsule"), Style = itemStyle };
-            exitItem.Click += (s, e) => Application.Current.Shutdown();
+            exitItem.Click += (s, e) =>
+            {
+                ManualExitGuard.RecordManualExit();
+                Application.Current.Shutdown();
+            };
 
             menu.Items.Add(refreshNowItem);
             menu.Items.Add(_installAgyMenuItem);
@@ -4565,6 +5113,7 @@ namespace AntigravityQuotaCapsule
             menu.Opened += (s, e) =>
             {
                 HideHoverCard(immediate: true);
+                DismissOnboardingCard(persist: true);
                 bool hasAgy = !string.IsNullOrEmpty(AntigravityLiveClient.FindAgyExecutable());
                 _installAgyMenuItem.Visibility = hasAgy ? Visibility.Collapsed : Visibility.Visible;
                 QuotaSnapshot agSnap = _antigravitySnapshot;
@@ -5251,6 +5800,7 @@ namespace AntigravityQuotaCapsule
             }
             _lastRenderedClient = _activeClient;
             _lastRenderedSignature = sig;
+            UpdateTrayTooltip();
 
             _poolsPanel.Children.Clear();
             _poolsPanel.Orientation = _isVerticalLayout ? Orientation.Vertical : Orientation.Horizontal;
@@ -6543,9 +7093,10 @@ namespace AntigravityQuotaCapsule
                 return;
             }
 
-            // 核心：纯净透视抓取宿主窗口顶栏（完全不含 QuotaCapsule 自身！）
-            int bandTopPx = (int)Math.Round((Top + 7.0) * dpi);
-            NativeMethods.HeaderScanResult scan = NativeMethods.ScanHostHeaderClean(hostHwnd, rectPx, bandTopPx, 20, 4);
+            // 核心：纯净透视抓取宿主窗口顶栏（完全不含 QuotaCapsule 自身！按真实 DPI 覆盖完整胶囊高度防高分屏漏扫文字）
+            int bandTopPx = (int)Math.Round((Top + 4.0) * dpi);
+            int bandHeightPx = (int)Math.Ceiling(Math.Max(26.0, capH - 6.0) * dpi);
+            NativeMethods.HeaderScanResult scan = NativeMethods.ScanHostHeaderClean(hostHwnd, rectPx, bandTopPx, bandHeightPx, 4);
             if (scan == null) return;
 
             _sampledHeaderBgColor = scan.BgColor;
@@ -7853,6 +8404,7 @@ namespace AntigravityQuotaCapsule
         {
             if (e.ChangedButton != MouseButton.Left) return;
             HideHoverCard(immediate: true);
+            DismissOnboardingCard(persist: true);
             if (e.ClickCount == 2)
             {
                 e.Handled = true;
@@ -8312,17 +8864,146 @@ namespace AntigravityQuotaCapsule
 
     // 标准 MCP (Model Context Protocol, stdio JSON-RPC 2.0) 服务端：
     // 除静默拉起悬浮 HUD 外，直接向 AI Agent 暴露实时额度查询 Tools 与 Resources
+    // 记录用户主动点击「退出额度胶囊」时的活跃宿主根进程签名，
+    // 防止同时运行多个客户端（如 Codex + Antigravity）或客户端新建会话重连 MCP 时把胶囊强行复活；
+    // 一旦用户新开/重启任意支持的客户端（出现新根进程 PID）或手动重启胶囊，自动解除抑制。
+    public static class ManualExitGuard
+    {
+        private static string GetSuppressFilePath()
+        {
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return System.IO.Path.Combine(profile, ".gemini", "antigravity", "plugin_data", "quota-bar", "manual_exit_suppress.txt");
+        }
+
+        private static List<string> CollectActiveHostRootTokens()
+        {
+            var tokens = new List<string>();
+            string[] hostNames = new string[] { "Antigravity", "codex", "Code", "Code - Insiders", "claude" };
+            foreach (string name in hostNames)
+            {
+                int rootPid = FindEarliestPidByProcessName(name);
+                if (rootPid > 0)
+                {
+                    tokens.Add(name.ToLowerInvariant() + ":" + rootPid);
+                }
+            }
+            return tokens;
+        }
+
+        private static int FindEarliestPidByProcessName(string processName)
+        {
+            int bestPid = -1;
+            DateTime earliestUtc = DateTime.MaxValue;
+            try
+            {
+                Process[] procs = Process.GetProcessesByName(processName);
+                if (procs != null)
+                {
+                    foreach (Process p in procs)
+                    {
+                        try
+                        {
+                            DateTime st = DateTime.MaxValue;
+                            try { st = p.StartTime.ToUniversalTime(); } catch { }
+                            if (bestPid < 0 || st < earliestUtc || (st == earliestUtc && p.Id < bestPid))
+                            {
+                                earliestUtc = st;
+                                bestPid = p.Id;
+                            }
+                        }
+                        catch { }
+                        finally
+                        {
+                            try { p.Dispose(); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return bestPid;
+        }
+
+        public static void RecordManualExit()
+        {
+            if (MockSandboxConfig.MockHost != HostClient.None) return;
+            try
+            {
+                string path = GetSuppressFilePath();
+                string dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                List<string> tokens = CollectActiveHostRootTokens();
+                File.WriteAllText(path, string.Join(",", tokens.ToArray()), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        public static void ClearSuppression()
+        {
+            try
+            {
+                string path = GetSuppressFilePath();
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch { }
+        }
+
+        public static bool ShouldSuppressAutoLaunch()
+        {
+            try
+            {
+                string path = GetSuppressFilePath();
+                if (!File.Exists(path)) return false;
+
+                string raw = (File.ReadAllText(path, Encoding.UTF8) ?? "").Trim();
+                var savedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (raw.Length > 0)
+                {
+                    foreach (string part in raw.Split(','))
+                    {
+                        string t = part.Trim();
+                        if (t.Length > 0) savedSet.Add(t);
+                    }
+                }
+
+                List<string> currentTokens = CollectActiveHostRootTokens();
+                if (currentTokens.Count == 0)
+                {
+                    ClearSuppression();
+                    return false;
+                }
+
+                // 只要检测到任何一个新启动/重启后的宿主根进程 PID（不在退出时记录的旧集合中），立即解除抑制
+                foreach (string cur in currentTokens)
+                {
+                    if (!savedSet.Contains(cur))
+                    {
+                        ClearSuppression();
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     public static class McpLauncherHost
     {
         private const string SingleInstanceMutexName = "AntigravityQuotaCapsule_SingleInstance_Mutex";
 
         public static void Run()
         {
-            EnsureCapsuleGuiRunning();
+            EnsureCapsuleGuiRunning(false);
             StartStartupEnsureWatchdog();
 
             var agClient = new AntigravityLiveClient();
             var codexClient = new CodexLiveClient();
+            var copilotClient = new CopilotLiveClient();
+            var claudeClient = new ClaudeCodeLiveClient();
 
             try
             {
@@ -8346,29 +9027,29 @@ namespace AntigravityQuotaCapsule
                         string resp;
                         if (trimmed.IndexOf("\"initialize\"", StringComparison.Ordinal) >= 0)
                         {
-                            EnsureCapsuleGuiRunning();
+                            EnsureCapsuleGuiRunning(false);
                             resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"quota-capsule\",\"version\":\"" + UpdateChecker.CurrentVersion + "\"}}}";
                         }
                         else if (trimmed.IndexOf("\"tools/list\"", StringComparison.Ordinal) >= 0)
                         {
                             resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"tools\":[" +
-                                "{\"name\":\"get_quota_status\",\"description\":\"Fetch real-time remaining model quotas and reset timestamps for Antigravity 2.0 and OpenAI Codex.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"client\":{\"type\":\"string\",\"enum\":[\"all\",\"antigravity\",\"codex\"],\"description\":\"Target client to query (default: all).\"}}}}," +
-                                "{\"name\":\"get_capsule_status\",\"description\":\"Return Quota Capsule HUD runtime status, version, active visual skin, and saved docking preferences.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}," +
+                                "{\"name\":\"get_quota_status\",\"description\":\"Fetch real-time remaining model quotas and reset timestamps for Antigravity 2.0, OpenAI Codex, VS Code (GitHub Copilot), and Claude Code.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"client\":{\"type\":\"string\",\"enum\":[\"all\",\"antigravity\",\"codex\",\"copilot\",\"claudecode\"],\"description\":\"Target client to query (default: all).\"}}}}," +
+                                "{\"name\":\"get_capsule_status\",\"description\":\"Return Quota Capsule HUD runtime status, version, supported clients, active visual skin, tray status, and saved docking preferences.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}," +
                                 "{\"name\":\"capsule_ping\",\"description\":\"Ensure the floating Quota Capsule HUD process is running on Windows.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" +
                             "]}}";
                         }
                         else if (trimmed.IndexOf("\"tools/call\"", StringComparison.Ordinal) >= 0)
                         {
-                            string payloadText = HandleToolCall(trimmed, agClient, codexClient);
+                            string payloadText = HandleToolCall(trimmed, agClient, codexClient, copilotClient, claudeClient);
                             resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"" + EscapeJsonString(payloadText) + "\"}]}}";
                         }
                         else if (trimmed.IndexOf("\"resources/list\"", StringComparison.Ordinal) >= 0)
                         {
-                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"resources\":[{\"uri\":\"quota://live/status\",\"name\":\"Live Model Quotas\",\"description\":\"Real-time remaining model quotas and reset countdowns for Antigravity 2.0 and OpenAI Codex.\",\"mimeType\":\"application/json\"}]}}";
+                            resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"resources\":[{\"uri\":\"quota://live/status\",\"name\":\"Live Model Quotas\",\"description\":\"Real-time remaining model quotas and reset countdowns for Antigravity 2.0, OpenAI Codex, VS Code (GitHub Copilot), and Claude Code.\",\"mimeType\":\"application/json\"}]}}";
                         }
                         else if (trimmed.IndexOf("\"resources/read\"", StringComparison.Ordinal) >= 0)
                         {
-                            string jsonText = BuildQuotaJson("all", agClient, codexClient);
+                            string jsonText = BuildQuotaJson("all", agClient, codexClient, copilotClient, claudeClient);
                             resp = "{\"jsonrpc\":\"2.0\",\"id\":" + idJson + ",\"result\":{\"contents\":[{\"uri\":\"quota://live/status\",\"mimeType\":\"application/json\",\"text\":\"" + EscapeJsonString(jsonText) + "\"}]}}";
                         }
                         else if (trimmed.IndexOf("\"prompts/list\"", StringComparison.Ordinal) >= 0)
@@ -8421,7 +9102,7 @@ namespace AntigravityQuotaCapsule
                         Thread.Sleep(ms);
                         if (!IsCapsuleGuiAlreadyRunning())
                         {
-                            EnsureCapsuleGuiRunning();
+                            EnsureCapsuleGuiRunning(false);
                         }
                         else
                         {
@@ -8437,8 +9118,17 @@ namespace AntigravityQuotaCapsule
             }
         }
 
-        private static void EnsureCapsuleGuiRunning()
+        private static void EnsureCapsuleGuiRunning(bool forceExplicit)
         {
+            if (forceExplicit)
+            {
+                ManualExitGuard.ClearSuppression();
+            }
+            else if (ManualExitGuard.ShouldSuppressAutoLaunch())
+            {
+                return;
+            }
+
             if (IsCapsuleGuiAlreadyRunning())
             {
                 return;
@@ -8492,24 +9182,38 @@ namespace AntigravityQuotaCapsule
             }
         }
 
-        private static string HandleToolCall(string requestJson, AntigravityLiveClient agClient, CodexLiveClient codexClient)
+        private static string HandleToolCall(
+            string requestJson,
+            AntigravityLiveClient agClient,
+            CodexLiveClient codexClient,
+            CopilotLiveClient copilotClient,
+            ClaudeCodeLiveClient claudeClient)
         {
             if (requestJson.IndexOf("\"get_quota_status\"", StringComparison.Ordinal) >= 0)
             {
                 string target = "all";
                 if (requestJson.IndexOf("\"antigravity\"", StringComparison.OrdinalIgnoreCase) >= 0) target = "antigravity";
                 else if (requestJson.IndexOf("\"codex\"", StringComparison.OrdinalIgnoreCase) >= 0) target = "codex";
-                return BuildQuotaJson(target, agClient, codexClient);
+                else if (requestJson.IndexOf("\"copilot\"", StringComparison.OrdinalIgnoreCase) >= 0
+                    || requestJson.IndexOf("\"vscode\"", StringComparison.OrdinalIgnoreCase) >= 0) target = "copilot";
+                else if (requestJson.IndexOf("\"claudecode\"", StringComparison.OrdinalIgnoreCase) >= 0
+                    || requestJson.IndexOf("\"claude\"", StringComparison.OrdinalIgnoreCase) >= 0) target = "claudecode";
+                return BuildQuotaJson(target, agClient, codexClient, copilotClient, claudeClient);
             }
             if (requestJson.IndexOf("\"get_capsule_status\"", StringComparison.Ordinal) >= 0)
             {
                 return BuildCapsuleStatusJson();
             }
-            EnsureCapsuleGuiRunning();
+            EnsureCapsuleGuiRunning(true);
             return "QuotaCapsule is running (v" + UpdateChecker.CurrentVersion + ").";
         }
 
-        private static string BuildQuotaJson(string target, AntigravityLiveClient agClient, CodexLiveClient codexClient)
+        private static string BuildQuotaJson(
+            string target,
+            AntigravityLiveClient agClient,
+            CodexLiveClient codexClient,
+            CopilotLiveClient copilotClient,
+            ClaudeCodeLiveClient claudeClient)
         {
             var sb = new StringBuilder();
             sb.Append("{\"version\":\"").Append(UpdateChecker.CurrentVersion).Append("\",\"queriedAt\":\"")
@@ -8526,6 +9230,18 @@ namespace AntigravityQuotaCapsule
                 QuotaSnapshot cxSnap = null;
                 try { cxSnap = codexClient.QueryLiveSnapshot(); } catch { }
                 sb.Append(",\"codex\":").Append(SerializeSnapshot(cxSnap));
+            }
+            if (target == "all" || target == "copilot")
+            {
+                QuotaSnapshot cpSnap = null;
+                try { cpSnap = copilotClient.QueryLiveSnapshot(); } catch { }
+                sb.Append(",\"copilot\":").Append(SerializeSnapshot(cpSnap));
+            }
+            if (target == "all" || target == "claudecode")
+            {
+                QuotaSnapshot clSnap = null;
+                try { clSnap = claudeClient.QueryLiveSnapshot(); } catch { }
+                sb.Append(",\"claudecode\":").Append(SerializeSnapshot(clSnap));
             }
             sb.Append("}");
             return sb.ToString();
@@ -8590,22 +9306,14 @@ namespace AntigravityQuotaCapsule
             }
             catch { }
 
-            int guiCount = 0;
-            try
-            {
-                Process[] procs = Process.GetProcessesByName("QuotaCapsule");
-                if (procs != null)
-                {
-                    guiCount = procs.Length;
-                    foreach (var p in procs) p.Dispose();
-                }
-            }
-            catch { }
+            bool guiRunning = IsCapsuleGuiAlreadyRunning();
 
-            return "{\"running\":" + (guiCount > 0 ? "true" : "false") +
+            return "{\"running\":" + (guiRunning ? "true" : "false") +
                 ",\"version\":\"" + UpdateChecker.CurrentVersion + "\"" +
                 ",\"visualStyle\":\"" + EscapeJsonString(style) + "\"" +
-                ",\"dockEdge\":\"" + EscapeJsonString(dock) + "\"}";
+                ",\"dockEdge\":\"" + EscapeJsonString(dock) + "\"" +
+                ",\"trayIcon\":true" +
+                ",\"supportedClients\":[\"antigravity\",\"codex\",\"copilot\",\"claudecode\"]}";
         }
 
         private static string EscapeJsonString(string s)
@@ -8715,6 +9423,10 @@ namespace AntigravityQuotaCapsule
                     {
                         MockSandboxConfig.MockDataPath = a.Substring("--mock-data=".Length).Trim().Trim('"');
                     }
+                    else if (string.Equals(a, "--show-onboarding", StringComparison.OrdinalIgnoreCase))
+                    {
+                        MockSandboxConfig.ForceShowOnboarding = true;
+                    }
                 }
             }
 
@@ -8740,6 +9452,10 @@ namespace AntigravityQuotaCapsule
             }
             using (mutex)
             {
+                if (MockSandboxConfig.MockHost == HostClient.None)
+                {
+                    ManualExitGuard.ClearSuppression();
+                }
                 UpdateChecker.CleanupOldBinary();
 
                 var app = new Application();
