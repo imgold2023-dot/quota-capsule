@@ -288,7 +288,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "3.1.2";
+        public const string CurrentVersion = "3.2.0";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -4140,7 +4140,7 @@ namespace AntigravityQuotaCapsule
             var styleMenu = new WinForms.ToolStripMenuItem(I18n.T("外观风格", "Appearance"));
             var ghostItem = new WinForms.ToolStripMenuItem(I18n.T("无界融屏 (Ghost)", "Ghost HUD"));
             var mechItem = new WinForms.ToolStripMenuItem(I18n.T("精密刻度 (Mechanical)", "Mechanical LED"));
-            var glassItem = new WinForms.ToolStripMenuItem(I18n.T("液态玻璃 (Glass)", "Liquid Glass"));
+            var glassItem = new WinForms.ToolStripMenuItem(I18n.T("苹果玻璃 (Apple Glass)", "Apple Glass"));
             var termItem = new WinForms.ToolStripMenuItem(I18n.T("极客终端 (Terminal)", "Retro Terminal"));
             var microItem = new WinForms.ToolStripMenuItem(I18n.T("极微圆环 (Micro Rings)", "Micro Rings"));
 
@@ -5113,7 +5113,7 @@ namespace AntigravityQuotaCapsule
 
             _styleGlassMenuItem = new MenuItem
             {
-                Header = I18n.T("液态玻璃 (Glass)", "Liquid Glass"),
+                Header = I18n.T("苹果玻璃 (Apple Glass)", "Apple Glass"),
                 IsCheckable = true,
                 IsChecked = curStyle == "glass",
                 Style = itemStyle
@@ -5545,54 +5545,57 @@ namespace AntigravityQuotaCapsule
 
             if (IsGlassStyle())
             {
-                // 液态玻璃（Liquid Glass）：高光斜向渐变描边 + 半透明磨砂玻璃胶囊 + 柔和浮空投影
-                _capsuleBorder.CornerRadius = new CornerRadius(isMicro ? 14 : (_isVerticalLayout ? 13 : 15));
+                // Apple Glass（苹果液态霜化玻璃）：顶部镜面高光反光层 + 冷雾半透明药丸基底 + 三色斜向折射描边
+                _capsuleBorder.CornerRadius = new CornerRadius(isMicro ? 14 : (_isVerticalLayout ? 14 : 18));
                 _capsuleBorder.Padding = isMicro
                     ? new Thickness(6, 4, 6, 4)
-                    : (_isVerticalLayout ? new Thickness(11, 9, 11, 9) : new Thickness(13, 5, 13, 5));
+                    : (_isVerticalLayout ? new Thickness(12, 9, 12, 9) : new Thickness(15, 6.5, 15, 6.5));
+                _capsuleBorder.BorderThickness = new Thickness(1);
                 if (_isDarkTheme)
                 {
                     var glassBg = new LinearGradientBrush
                     {
-                        StartPoint = new Point(0, 0),
-                        EndPoint = new Point(1, 1)
+                        StartPoint = new Point(0.5, 0),
+                        EndPoint = new Point(0.5, 1)
                     };
-                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)214 : (byte)194, 34, 38, 52), 0.0));
-                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)204 : (byte)180, 18, 21, 30), 1.0));
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)118 : (byte)96, 232, 240, 255), 0.0));
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)162 : (byte)142, 48, 60, 84), 0.42));
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)204 : (byte)184, 18, 22, 34), 1.0));
                     _capsuleBorder.Background = glassBg;
 
                     var glassBorder = new LinearGradientBrush
                     {
                         StartPoint = new Point(0, 0),
-                        EndPoint = new Point(0.8, 1)
+                        EndPoint = new Point(1, 1)
                     };
-                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)135 : (byte)96, 255, 255, 255), 0.0));
-                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(46, 129, 140, 248), 0.5));
-                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(30, 255, 255, 255), 1.0));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)190 : (byte)158, 255, 255, 255), 0.0));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(46, 255, 255, 255), 0.50));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)135 : (byte)102, 56, 189, 248), 1.0));
                     _capsuleBorder.BorderBrush = glassBorder;
-                    if (_mechanicalShadow != null) _mechanicalShadow.Opacity = 0.30;
+                    if (_mechanicalShadow != null) _mechanicalShadow.Opacity = 0.34;
                 }
                 else
                 {
                     var glassBg = new LinearGradientBrush
                     {
-                        StartPoint = new Point(0, 0),
-                        EndPoint = new Point(1, 1)
+                        StartPoint = new Point(0.5, 0),
+                        EndPoint = new Point(0.5, 1)
                     };
-                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)236 : (byte)218, 255, 255, 255), 0.0));
-                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)228 : (byte)204, 236, 240, 249), 1.0));
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)242 : (byte)228, 255, 255, 255), 0.0));
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)226 : (byte)208, 238, 244, 255), 0.52));
+                    glassBg.GradientStops.Add(new GradientStop(Color.FromArgb(_isHovered ? (byte)216 : (byte)196, 224, 234, 248), 1.0));
                     _capsuleBorder.Background = glassBg;
 
                     var glassBorder = new LinearGradientBrush
                     {
                         StartPoint = new Point(0, 0),
-                        EndPoint = new Point(0.8, 1)
+                        EndPoint = new Point(1, 1)
                     };
-                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(190, 255, 255, 255), 0.0));
-                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(52, 99, 102, 241), 0.55));
-                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(38, 15, 23, 42), 1.0));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(220, 255, 255, 255), 0.0));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(54, 148, 163, 184), 0.52));
+                    glassBorder.GradientStops.Add(new GradientStop(Color.FromArgb(95, 56, 189, 248), 1.0));
                     _capsuleBorder.BorderBrush = glassBorder;
-                    if (_mechanicalShadow != null) _mechanicalShadow.Opacity = 0.12;
+                    if (_mechanicalShadow != null) _mechanicalShadow.Opacity = 0.14;
                 }
                 _capsuleBorder.Effect = _mechanicalShadow;
                 return;
@@ -6628,14 +6631,21 @@ namespace AntigravityQuotaCapsule
             }
         }
 
+        // Apple Glass（苹果液态霜化玻璃）：发光品牌圆点 + 极简高辨识度药丸排版（低额度自动暖红呼吸）
         private void RenderGlassPools(QuotaSnapshot snapshot, Brush labelBrush, Brush mutedBrush, Brush valueDefaultBrush)
         {
-            var sepBrush = new SolidColorBrush(_isDarkTheme
+            var sepDotBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(95, 255, 255, 255)
+                : Color.FromArgb(72, 15, 23, 42));
+            var sepLineBrush = new SolidColorBrush(_isDarkTheme
                 ? Color.FromArgb(32, 255, 255, 255)
                 : Color.FromArgb(26, 15, 23, 42));
-            var trackBrush = new SolidColorBrush(_isDarkTheme
-                ? Color.FromArgb(36, 255, 255, 255)
-                : Color.FromArgb(24, 15, 23, 42));
+            var glassLabelBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromArgb(224, 241, 245, 249)
+                : Color.FromRgb(51, 65, 85));
+            var glassValueBrush = new SolidColorBrush(_isDarkTheme
+                ? Color.FromRgb(255, 255, 255)
+                : Color.FromRgb(15, 23, 42));
 
             for (int i = 0; i < snapshot.Pools.Count; i++)
             {
@@ -6651,85 +6661,69 @@ namespace AntigravityQuotaCapsule
                         _poolsPanel.Children.Add(new Border
                         {
                             Height = 1,
-                            Background = sepBrush,
+                            Background = sepLineBrush,
                             Margin = new Thickness(0, 6, 0, 6),
                             SnapsToDevicePixels = true
                         });
                     }
                     else
                     {
-                        _poolsPanel.Children.Add(new Border
+                        _poolsPanel.Children.Add(new Ellipse
                         {
-                            Width = 1,
-                            Height = 16,
-                            Background = sepBrush,
-                            Margin = new Thickness(10, 0, 10, 0),
-                            VerticalAlignment = VerticalAlignment.Center,
-                            SnapsToDevicePixels = true
+                            Width = 3.2,
+                            Height = 3.2,
+                            Fill = sepDotBrush,
+                            Margin = new Thickness(11, 0, 11, 0),
+                            VerticalAlignment = VerticalAlignment.Center
                         });
                     }
                 }
 
-                // 流体渐变进度条画刷
-                var fillGrad = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0.5),
-                    EndPoint = new Point(1, 0.5)
-                };
+                // 发光品牌圆点（低于 20% 时转暖珊瑚红并启动克制呼吸微光）
+                Color dotColor;
                 if (clamped < 20)
                 {
-                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(249, 115, 22), 0.0));
-                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(239, 68, 68), 1.0));
-                }
-                else if (clamped < 50)
-                {
-                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(245, 158, 11), 0.0));
-                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(251, 191, 36), 1.0));
+                    dotColor = accent;
                 }
                 else
                 {
-                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(129, 140, 248), 0.0));
-                    fillGrad.GradientStops.Add(new GradientStop(Color.FromRgb(16, 185, 129), 1.0));
+                    var brandSolid = GetPoolBrandBrush(poolName) as SolidColorBrush;
+                    dotColor = brandSolid != null ? brandSolid.Color : Color.FromRgb(96, 165, 250);
                 }
 
-                var barTrack = new Border
+                var glowDot = new Ellipse
                 {
-                    Width = _isVerticalLayout ? 114 : 42,
-                    Height = 4.5,
-                    CornerRadius = new CornerRadius(2.25),
-                    Background = trackBrush,
-                    Margin = _isVerticalLayout ? new Thickness(0, 4.5, 0, 0) : new Thickness(6, 0, 6, 0),
+                    Width = _isVerticalLayout ? 6.5 : 7.0,
+                    Height = _isVerticalLayout ? 6.5 : 7.0,
+                    Fill = new SolidColorBrush(dotColor),
+                    Margin = new Thickness(0, 0, 6.5, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    ClipToBounds = true
+                    Effect = new DropShadowEffect
+                    {
+                        Color = dotColor,
+                        BlurRadius = 6.5,
+                        ShadowDepth = 0,
+                        Opacity = _isDarkTheme ? 0.85 : 0.45
+                    }
                 };
-                var barFill = new Border
-                {
-                    Width = (_isVerticalLayout ? 114.0 : 42.0) * (clamped / 100.0),
-                    Height = 4.5,
-                    CornerRadius = new CornerRadius(2.25),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    Background = fillGrad
-                };
-                barTrack.Child = barFill;
                 if (clamped < 20)
                 {
-                    ApplyBreathingGlow(barTrack, accent, 8.0, 0.30, 0.95);
+                    ApplyBreathingGlow(glowDot, accent, 9.0, 0.35, 1.0);
                 }
 
                 var pctText = new TextBlock
                 {
                     Text = clamped + "%",
                     FontFamily = DisplayFont,
-                    FontSize = 11.6,
+                    FontSize = 12.2,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = clamped < 20 ? new SolidColorBrush(accent) : valueDefaultBrush,
+                    Foreground = clamped < 20 ? new SolidColorBrush(accent) : glassValueBrush,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 Typography.SetNumeralAlignment(pctText, FontNumeralAlignment.Tabular);
 
                 if (_isVerticalLayout)
                 {
-                    var block = new StackPanel { Orientation = Orientation.Vertical };
                     var topRow = new Grid();
                     topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -6737,22 +6731,17 @@ namespace AntigravityQuotaCapsule
                     var leftPart = new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
-                        Margin = new Thickness(0, 0, 10, 0),
+                        Margin = new Thickness(0, 0, 12, 0),
                         VerticalAlignment = VerticalAlignment.Center
                     };
-                    leftPart.Children.Add(new Border
-                    {
-                        Margin = new Thickness(0, 0, 5, 0),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Child = CreateBrandVectorIcon(poolName, GetPoolBrandBrush(poolName))
-                    });
+                    leftPart.Children.Add(glowDot);
                     leftPart.Children.Add(new TextBlock
                     {
                         Text = poolName,
                         FontFamily = UiFont,
-                        FontSize = 10.8,
+                        FontSize = 11.2,
                         FontWeight = FontWeights.Medium,
-                        Foreground = labelBrush,
+                        Foreground = glassLabelBrush,
                         VerticalAlignment = VerticalAlignment.Center
                     });
                     Grid.SetColumn(leftPart, 0);
@@ -6766,7 +6755,7 @@ namespace AntigravityQuotaCapsule
                         {
                             Text = " " + pool.SecondaryNote.Trim(),
                             FontFamily = UiFont,
-                            FontSize = 9.5,
+                            FontSize = 9.6,
                             Foreground = mutedBrush,
                             VerticalAlignment = VerticalAlignment.Center
                         };
@@ -6775,30 +6764,22 @@ namespace AntigravityQuotaCapsule
                     }
                     Grid.SetColumn(rightPart, 1);
                     topRow.Children.Add(rightPart);
-
-                    block.Children.Add(topRow);
-                    block.Children.Add(barTrack);
-                    _poolsPanel.Children.Add(block);
+                    _poolsPanel.Children.Add(topRow);
                 }
                 else
                 {
                     var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                    row.Children.Add(new Border
-                    {
-                        Margin = new Thickness(0, 0, 5, 0),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Child = CreateBrandVectorIcon(poolName, GetPoolBrandBrush(poolName))
-                    });
+                    row.Children.Add(glowDot);
                     row.Children.Add(new TextBlock
                     {
                         Text = poolName,
                         FontFamily = UiFont,
-                        FontSize = 11.0,
+                        FontSize = 11.4,
                         FontWeight = FontWeights.Medium,
-                        Foreground = labelBrush,
+                        Foreground = glassLabelBrush,
+                        Margin = new Thickness(0, 0, 6.0, 0),
                         VerticalAlignment = VerticalAlignment.Center
                     });
-                    row.Children.Add(barTrack);
                     row.Children.Add(pctText);
                     if (!string.IsNullOrWhiteSpace(pool.SecondaryNote))
                     {
@@ -7091,7 +7072,7 @@ namespace AntigravityQuotaCapsule
         private double GetFullStyleNeededWidthDip()
         {
             string st = GetCurrentVisualStyle();
-            double baseEstimate = st == "glass" ? 345.0
+            double baseEstimate = st == "glass" ? 236.0
                 : (st == "terminal" ? 312.0
                 : (st == "mechanical" ? 302.0 : 242.0));
             if (_displayDensity == DisplayDensity.Full && !_isVerticalLayout && ActualWidth > 80.0)

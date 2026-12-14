@@ -7,9 +7,9 @@
 简体中文 | [English](README_EN.md)
 
 [![Latest Release](https://img.shields.io/github/v/release/imgold2023-dot/quota-capsule?style=flat-square&color=10b981)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%26%20macOS-0078d4?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
 [![Clients](https://img.shields.io/badge/Clients-Antigravity%20%7C%20Codex%20%7C%20VS%20Code%20%7C%20Claude%20Code-6366f1?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
-[![Size](https://img.shields.io/badge/Single%20Binary-~158%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
+[![Size](https://img.shields.io/badge/Win%20Single%20Binary-~174%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
 </div>
@@ -26,15 +26,21 @@
 | :---: | :---: |
 | <img src="docs/assets/preview-zh-hud-card.png" width="420" alt="Ghost HUD 与悬停倒计时微卡" /> | <img src="docs/assets/preview-mechanical-and-micro.png" width="420" alt="Mechanical LED 与极微品牌圆环" /> |
 
-## 核心特性（v3.0.0）
+### macOS 特供版（Dynamic Notch 灵动极光岛 · Apple Glass · Pro HUD · 实时 Menu Bar 圆环）
 
-- **五种高颜值形态，随空间与审美自由切换**：
+<p align="center">
+  <img src="docs/assets/mac-preview.png" width="760" alt="Quota Capsule macOS 特供版预览：Dynamic Notch 灵动极光岛、Apple Glass 液态毛玻璃、Pro HUD 专业仪表与 Menu Bar 实时动态额度圆环" />
+</p>
+
+## 核心特性（v3.2.0）
+
+- **五种同级高颜值形态（Windows）+ 三套 Mac 特供风格（macOS）**：
   - **无界融屏（Ghost HUD，默认）**：平时透明无边框直接融进宿主顶栏，实时像素采样自动适配深浅底色与字色；品牌原色矢量图标，零视觉噪音。
   - **精密刻度（Mechanical LED）**：Teenage Engineering / Braun 工业设计语言，哑光铭牌 + 8 格分段式微型 LED 能量柱 + 等宽工业数字。
-  - **液态玻璃（Liquid Glass）**：全圆角半透明高光描边磨砂胶囊 + 蓝紫到翡翠流体渐变能量条，深浅主题自适应。
+  - **苹果玻璃（Apple Glass）**：通透液态霜化药丸玻璃 + 顶部冷白镜面反光 + 左上亮白至右下冰海蓝三色折射描边 + 发光品牌圆点，深浅主题双精调（Windows & macOS 双端同款）。
   - **极客终端（Retro Terminal）**：深邃 CRT 微边框 + 等宽磷光 ASCII 能量条 `[██████░░] 82%`，极客感拉满。
-  - **极微圆环（Micro Rings）**：仅保留 22×22 px 等大抗锯齿进度圆环与 11×11 px 居中纯矢量品牌图标，极致节省顶栏空间。
-  - 支持**左键双击**在 4 套皮肤间丝滑循环切换，或通过**右键「外观风格 ›」二级菜单**直接点选。
+  - **极微圆环（Micro Rings）**：平级第 5 套外观，仅保留 22×22 px 抗锯齿进度圆环与居中纯矢量品牌图标；支持**左键双击**在全部 5 套外观间丝滑循环切换。
+  - **macOS 专属灵动极光岛（Dynamic Notch）+ 实时动态圆环系统托盘/菜单栏**：Windows 任务栏与 macOS Menu Bar 均配备实时动态进度圆环图标（翡翠绿 / 琥珀黄 / 珊瑚红三段预警），随时一键召回与切换风格。
 - **悬停 0.4s「满血重置倒计时 & 消耗速度预测」微卡**：
   - 平时零打扰；鼠标轻停 0.4 秒即在下方柔和滑出微型卡片，展示各模型主池与周池的精确重置倒计时、最近同步时间，以及基于近 30 分钟实时斜率计算的**见底速度预测（Burn Rate）**——若按当前速度将在下次重置前提前耗尽，自动高亮琥珀色提醒。
 - **低额度温和呼吸微光提醒**：
@@ -55,7 +61,17 @@
   - 根据 Windows 显示语言自动切换中文 / English（亦支持命令行 `--lang=en` / `--lang=zh` 或环境变量 `QUOTA_CAPSULE_LANG` 手动指定）；
   - 后台每 6 小时静默检查 GitHub Releases，强制 TLS 1.2+、下载 URL 与重定向官方域名白名单校验、PE 文件头与 **SHA256 哈希强校验**、批处理路径防注入及只读属性剥离，安全策略详见 [`SECURITY.md`](SECURITY.md)。
 
-## 快速安装（Windows 10 / 11）
+## 快速安装（Windows 10 / 11 & macOS 13+）
+
+### macOS（Apple Silicon，纯 Swift 原生 `.app`）
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/imgold2023-dot/quota-capsule/main/macos/install-macos.sh | bash
+```
+
+> 自动下载最新 `QuotaCapsule-macOS-arm64.zip`、校验 SHA256 并安装到 `/Applications/QuotaCapsule.app`；顶部 Menu Bar 实时动态圆环零权限开箱即用。
+
+### Windows 10 / 11
 
 > [!TIP]
 > **为什么双击后桌面上没立刻看到它？**

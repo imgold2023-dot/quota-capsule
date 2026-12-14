@@ -7,9 +7,9 @@
 [简体中文](README.md) | English
 
 [![Latest Release](https://img.shields.io/github/v/release/imgold2023-dot/quota-capsule?style=flat-square&color=10b981)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078d4?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%26%20macOS-0078d4?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
 [![Clients](https://img.shields.io/badge/Clients-Antigravity%20%7C%20Codex%20%7C%20VS%20Code%20%7C%20Claude%20Code-6366f1?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule)
-[![Size](https://img.shields.io/badge/Single%20Binary-~158%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
+[![Size](https://img.shields.io/badge/Win%20Single%20Binary-~174%20KB-8b5cf6?style=flat-square)](https://github.com/imgold2023-dot/quota-capsule/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
 </div>
@@ -26,15 +26,21 @@ A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.j
 | :---: | :---: |
 | <img src="docs/assets/preview-en-hud-card.png" width="420" alt="Ghost HUD and Hover Reset Countdown Card" /> | <img src="docs/assets/preview-mechanical-and-micro.png" width="420" alt="Mechanical LED and Micro Vector Rings" /> |
 
-## Key Features (v3.0.0)
+### macOS Exclusive Edition (Dynamic Notch · Apple Glass · Pro HUD · Live Menu Bar Rings)
 
-- **Five Craft-Focused Visual Modes**:
+<p align="center">
+  <img src="docs/assets/mac-preview.png" width="760" alt="Quota Capsule macOS Exclusive Preview: Dynamic Notch, Apple Glass, Pro HUD, Expanded Card & Live Menu Bar Quota Rings" />
+</p>
+
+## Key Features (v3.2.0)
+
+- **Five Peer Visual Modes (Windows) + Three Signature macOS Styles**:
   - **Ghost HUD (Default)**: Completely borderless and transparent, sampling host window luminance in real time to adapt text contrast automatically with true-color brand vector icons.
   - **Mechanical LED**: Inspired by Teenage Engineering & Braun — matte metallic badge, 8-segment micro LED bars, and crisp monospaced readouts.
-  - **Liquid Glass**: Translucent frosted pill with diagonal specular border and violet-to-emerald fluid gradient bars.
+  - **Apple Glass**: Translucent liquid-frosted pill with specular top highlight, diagonal white-to-cyan refractive border, and glowing brand dots (available on both Windows & macOS).
   - **Retro Terminal**: Crisp CRT micro-border with monospaced phosphor ASCII energy bars `[██████░░] 82%`.
-  - **Micro Rings**: Ultra-compact 22×22 px anti-aliased progress rings with centered 11×11 px vector brand marks for tight title bars.
-  - Cycle skins smoothly via **double-click** or pick directly from **right-click → Appearance ›**.
+  - **Micro Rings**: First-class 5th peer visual style — ultra-compact 22×22 px anti-aliased progress rings with centered vector brand marks; **double-click** cycles cleanly across all 5 styles.
+  - **Dynamic Notch (macOS Exclusive) + Live Dynamic Quota Ring Tray / Menu Bar**: Both Windows system tray and macOS Menu Bar display a real-time quota arc (Emerald / Amber / Coral Red) with one-click recall and quick controls.
 - **0.4s Hover "Reset Countdown & Burn Rate" Micro-Card**:
   - Zero clutter at rest; gently hover for 0.4s to reveal a sleek, click-through dropdown card showing exact primary & weekly pool reset countdowns, last sync time, and real-time **burn-rate depletion forecasts** (highlighting in warm amber if your current pace will deplete before the next reset).
 - **Subtle Low-Quota Breathing Glow (< 20%)**:
@@ -55,7 +61,17 @@ A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.j
   - Automatically switches between English and Simplified Chinese based on Windows UI language (or override via `--lang=en` / `--lang=zh` / `QUOTA_CAPSULE_LANG`).
   - Silently checks GitHub Releases every 6 hours with TLS 1.2+, strict GitHub Releases URL/redirect allowlist, PE header + **mandatory SHA256 integrity verification**, and batch path injection guards (see [`SECURITY.md`](SECURITY.md)).
 
-## Quick Start (Windows 10 / 11)
+## Quick Start (Windows 10 / 11 & macOS 13+)
+
+### macOS (Apple Silicon, Native Swift `.app`)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/imgold2023-dot/quota-capsule/main/macos/install-macos.sh | bash
+```
+
+> Downloads the latest `QuotaCapsule-macOS-arm64.zip`, verifies its SHA256 checksum, installs `/Applications/QuotaCapsule.app`, and launches the live Menu Bar quota ring & Dynamic Notch with zero system permissions required.
+
+### Windows 10 / 11
 
 > [!TIP]
 > **Why doesn't it appear immediately after double-clicking?**
