@@ -1,0 +1,326 @@
+import Foundation
+
+public enum QuotaParsers {
+    /// 解析 Antigravity (`agy usage --json`) 输出
+    public static func parseAntigravityJSON(_ raw: String) -> QuotaSnapshot {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return QuotaSnapshot(client: .antigravity, ok: false, error: "Invalid agy JSON")
+        }
+
+        var pools: [QuotaPool] = []
+
+        if let buckets = obj["buckets"] as? [[String: Any]] {
+            for b in buckets {
+                let model = (b["modelId"] as? String) ?? (b["name"] as? String) ?? "Model"
+                let pct = extractPercent(from: b)
+                let reset = (b["resetTime"] as? String) ?? (b["reset_time"] as? String) ?? (b["resetsAt"] as? String)
+                let shortName = shortenAntigravityName(model)
+                if let idx = pools.firstIndex(where: { $0.name == shortName }) {
+                    if pct < pools[idx].remainingPercent {
+                        pools[idx].remainingPercent = pct
+                        pools[idx].status = QuotaPool.statusFor(percent: pct)
+                        if reset != nil { pools[idx].resetAtIso = reset }
+                    }
+                } else {
+                    pools.append(QuotaPool(
+                        id: shortName.lowercased(),
+                        name: shortName,
+                        remainingPercent: pct,
+                        status: QuotaPool.statusFor(percent: pct),
+                        resetAtIso: reset
+                    ))
+                }
+            }
+        } else if let models = obj["models"] as? [[String: Any]] {
+            for m in models {
+                let name = shortenAntigravityName((m["name"] as? String) ?? (m["id"] as? String) ?? "Model")
+                let pct = extractPercent(from: m)
+                let reset = (m["resetTime"] as? String) ?? (m["reset_time"] as? String) ?? (m["resetsAt"] as? String)
+                pools.append(QuotaPool(
+                    id: name.lowercased(),
+                    name: name,
+                    remainingPercent: pct,
+                    status: QuotaPool.statusFor(percent: pct),
+                    resetAtIso: reset
+                ))
+            }
+        }
+
+        if pools.isEmpty {
+            return QuotaSnapshot(client: .antigravity, ok: false, error: "No quota pools found")
+        }
+        return QuotaSnapshot(client: .antigravity, ok: true, pools: pools)
+    }
+
+    /// 解析 OpenAI Codex rate limits JSON
+    public static func parseCodexJSON(_ raw: String) -> QuotaSnapshot {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return QuotaSnapshot(client: .codex, ok: false, error: "Invalid Codex JSON")
+        }
+
+        let root = (obj["rateLimits"] as? [String: Any])
+            ?? ((obj["result"] as? [String: Any])?["rateLimits"] as? [String: Any])
+            ?? obj
+
+        var pools: [QuotaPool] = []
+        if let primary = root["primary"] as? [String: Any] {
+            let used = (primary["usedPercent"] as? Double) ?? Double(primary["usedPercent"] as? Int ?? 0)
+            let rem = max(0, min(100, Int(round(100.0 - used))))
+            let reset = epochToIso(primary["resetsAt"])
+            pools.append(QuotaPool(id: "5h", name: "5h", remainingPercent: rem, status: QuotaPool.statusFor(percent: rem), resetAtIso: reset))
+        }
+        if let secondary = root["secondary"] as? [String: Any] {
+            let used = (secondary["usedPercent"] as? Double) ?? Double(secondary["usedPercent"] as? Int ?? 0)
+            let rem = max(0, min(100, Int(round(100.0 - used))))
+            let reset = epochToIso(secondary["resetsAt"])
+            pools.append(QuotaPool(id: "7d", name: "7d", remainingPercent: rem, status: QuotaPool.statusFor(percent: rem), resetAtIso: reset))
+        }
+
+        if pools.isEmpty {
+            return QuotaSnapshot(client: .codex, ok: false, error: "Codex limits unavailable")
+        }
+        return QuotaSnapshot(client: .codex, ok: true, pools: pools)
+    }
+
+    /// 解析 GitHub Copilot internal user API JSON（兼容 Pro 与 Free SKU）
+    public static func parseCopilotJSON(_ raw: String) -> QuotaSnapshot {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return QuotaSnapshot(client: .copilot, ok: false, error: "Invalid Copilot JSON")
+        }
+
+        let resetIso = (obj["quota_reset_date_utc"] as? String) ?? (obj["quota_reset_date"] as? String)
+        var pools: [QuotaPool] = []
+
+        if let snaps = obj["quota_snapshots"] as? [String: Any] {
+            if let prem = snaps["premium_interactions"] as? [String: Any] {
+                let unlimited = (prem["unlimited"] as? Bool) ?? false
+                let entitlement = (prem["entitlement"] as? Int) ?? 0
+                if unlimited {
+                    pools.append(QuotaPool(id: "premium", name: "Premium", remainingPercent: 100, status: "ok", secondaryNote: "Unlimited", resetAtIso: resetIso))
+                } else if entitlement > 0 {
+                    let pct = Int(round((prem["percent_remaining"] as? Double) ?? Double(prem["percent_remaining"] as? Int ?? 0)))
+                    pools.append(QuotaPool(id: "premium", name: "Premium", remainingPercent: pct, status: QuotaPool.statusFor(percent: pct), resetAtIso: resetIso))
+                }
+            }
+            if let chat = snaps["chat"] as? [String: Any] {
+                let unlimited = (chat["unlimited"] as? Bool) ?? false
+                let entitlement = (chat["entitlement"] as? Int) ?? 0
+                if unlimited {
+                    pools.append(QuotaPool(id: "chat", name: "Chat", remainingPercent: 100, status: "ok", secondaryNote: "Unlimited", resetAtIso: resetIso))
+                } else if entitlement > 0 {
+                    let pct = Int(round((chat["percent_remaining"] as? Double) ?? Double(chat["percent_remaining"] as? Int ?? 0)))
+                    pools.append(QuotaPool(id: "chat", name: "Chat", remainingPercent: pct, status: QuotaPool.statusFor(percent: pct), resetAtIso: resetIso))
+                }
+            }
+            if let comp = snaps["completions"] as? [String: Any], pools.count < 2 {
+                let unlimited = (comp["unlimited"] as? Bool) ?? false
+                let entitlement = (comp["entitlement"] as? Int) ?? 0
+                if unlimited {
+                    pools.append(QuotaPool(id: "inline", name: "Inline", remainingPercent: 100, status: "ok", secondaryNote: "Unlimited", resetAtIso: resetIso))
+                } else if entitlement > 0 {
+                    let pct = Int(round((comp["percent_remaining"] as? Double) ?? Double(comp["percent_remaining"] as? Int ?? 0)))
+                    pools.append(QuotaPool(id: "inline", name: "Inline", remainingPercent: pct, status: QuotaPool.statusFor(percent: pct), resetAtIso: resetIso))
+                }
+            }
+        }
+
+        // 兼容 Free SKU limited_user_quotas
+        if pools.isEmpty, let limited = obj["limited_user_quotas"] as? [String: Any],
+           let monthly = obj["monthly_quotas"] as? [String: Any] {
+            if let remChat = limited["chat"] as? Int, let maxChat = monthly["chat"] as? Int, maxChat > 0 {
+                let pct = max(0, min(100, Int(round(Double(remChat) * 100.0 / Double(maxChat)))))
+                pools.append(QuotaPool(id: "chat", name: "Chat", remainingPercent: pct, status: QuotaPool.statusFor(percent: pct), resetAtIso: resetIso))
+            }
+            if let remComp = limited["completions"] as? Int, let maxComp = monthly["completions"] as? Int, maxComp > 0 {
+                let pct = max(0, min(100, Int(round(Double(remComp) * 100.0 / Double(maxComp)))))
+                pools.append(QuotaPool(id: "inline", name: "Inline", remainingPercent: pct, status: QuotaPool.statusFor(percent: pct), resetAtIso: resetIso))
+            }
+        }
+
+        if pools.isEmpty {
+            return QuotaSnapshot(client: .copilot, ok: false, error: "Copilot quota unavailable")
+        }
+        return QuotaSnapshot(client: .copilot, ok: true, pools: pools)
+    }
+
+    /// 解析 Claude Code OAuth usage JSON
+    public static func parseClaudeCodeJSON(_ raw: String) -> QuotaSnapshot {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return QuotaSnapshot(client: .claudecode, ok: false, error: "Invalid Claude Code JSON")
+        }
+
+        var pools: [QuotaPool] = []
+        if let five = obj["five_hour"] as? [String: Any] {
+            let used = (five["utilization"] as? Double) ?? Double(five["utilization"] as? Int ?? 0)
+            let rem = max(0, min(100, Int(round(100.0 - used))))
+            let reset = five["resets_at"] as? String
+            pools.append(QuotaPool(id: "5h", name: "5h", remainingPercent: rem, status: QuotaPool.statusFor(percent: rem), resetAtIso: reset))
+        }
+        if let seven = obj["seven_day"] as? [String: Any] {
+            let used = (seven["utilization"] as? Double) ?? Double(seven["utilization"] as? Int ?? 0)
+            let rem = max(0, min(100, Int(round(100.0 - used))))
+            let reset = seven["resets_at"] as? String
+            pools.append(QuotaPool(id: "7d", name: "7d", remainingPercent: rem, status: QuotaPool.statusFor(percent: rem), resetAtIso: reset))
+        }
+
+        if pools.isEmpty {
+            return QuotaSnapshot(client: .claudecode, ok: false, error: "Claude Code quota unavailable")
+        }
+        return QuotaSnapshot(client: .claudecode, ok: true, pools: pools)
+    }
+
+    private static func extractPercent(from dict: [String: Any]) -> Int {
+        if let frac = dict["remainingFraction"] as? Double {
+            return max(0, min(100, Int(round(frac * 100.0))))
+        }
+        if let pct = dict["remainingPercent"] as? Double {
+            return max(0, min(100, Int(round(pct))))
+        }
+        if let pct = dict["remainingPercent"] as? Int {
+            return max(0, min(100, pct))
+        }
+        if let used = dict["usedPercent"] as? Double {
+            return max(0, min(100, Int(round(100.0 - used))))
+        }
+        return 100
+    }
+
+    private static func shortenAntigravityName(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        if lower.contains("gemini") { return "Gemini" }
+        if lower.contains("claude") { return "Claude" }
+        if lower.contains("gpt") || lower.contains("o3") || lower.contains("o4") { return "GPT" }
+        return raw
+    }
+
+    private static func epochToIso(_ val: Any?) -> String? {
+        if let s = val as? String, !s.isEmpty { return s }
+        if let d = val as? Double, d > 1_000_000_000 {
+            let secs = d > 10_000_000_000 ? d / 1000.0 : d
+            return ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: secs))
+        }
+        if let i = val as? Int, i > 1_000_000_000 {
+            let secs = i > 10_000_000_000 ? Double(i) / 1000.0 : Double(i)
+            return ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: secs))
+        }
+        return nil
+    }
+}
+
+public final class LiveQuotaService {
+    public init() {}
+
+    public func fetch(client: HostClient) -> QuotaSnapshot {
+        switch client {
+        case .antigravity: return fetchAntigravity()
+        case .codex: return fetchCodex()
+        case .copilot: return fetchCopilot()
+        case .claudecode: return fetchClaudeCode()
+        }
+    }
+
+    private func fetchAntigravity() -> QuotaSnapshot {
+        guard let output = runCommand(executable: "/usr/bin/env", args: ["agy", "usage", "--json"], timeout: 6.0) else {
+            return QuotaSnapshot(client: .antigravity, ok: false, error: "agy CLI not installed")
+        }
+        return QuotaParsers.parseAntigravityJSON(output)
+    }
+
+    private func fetchCodex() -> QuotaSnapshot {
+        guard let output = runCommand(executable: "/usr/bin/env", args: ["codex", "usage", "--json"], timeout: 5.0) else {
+            return QuotaSnapshot(client: .codex, ok: false, error: "Codex CLI unavailable")
+        }
+        return QuotaParsers.parseCodexJSON(output)
+    }
+
+    private func fetchCopilot() -> QuotaSnapshot {
+        guard let token = runCommand(executable: "/usr/bin/env", args: ["gh", "auth", "token"], timeout: 4.0)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
+            return QuotaSnapshot(client: .copilot, ok: false, error: "GitHub CLI not signed in")
+        }
+        guard let url = URL(string: "https://api.github.com/copilot_internal/user") else {
+            return QuotaSnapshot(client: .copilot, ok: false, error: "Invalid URL")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 6.0)
+        req.setValue("token \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("QuotaCapsule/\(AppInfo.version)", forHTTPHeaderField: "User-Agent")
+
+        guard let body = syncHTTP(req) else {
+            return QuotaSnapshot(client: .copilot, ok: false, error: "Copilot API request failed")
+        }
+        return QuotaParsers.parseCopilotJSON(body)
+    }
+
+    private func fetchClaudeCode() -> QuotaSnapshot {
+        let credPath = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".claude/.credentials.json")
+        guard let data = try? Data(contentsOf: credPath),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let oauth = obj["claudeAiOauth"] as? [String: Any],
+              let token = oauth["accessToken"] as? String, !token.isEmpty else {
+            return QuotaSnapshot(client: .claudecode, ok: false, error: "Claude Code not signed in")
+        }
+        guard let url = URL(string: "https://api.anthropic.com/api/oauth/usage") else {
+            return QuotaSnapshot(client: .claudecode, ok: false, error: "Invalid URL")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 6.0)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        guard let body = syncHTTP(req) else {
+            return QuotaSnapshot(client: .claudecode, ok: false, error: "Claude usage API failed")
+        }
+        return QuotaParsers.parseClaudeCodeJSON(body)
+    }
+
+    private func runCommand(executable: String, args: [String], timeout: TimeInterval) -> String? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = args
+        var env = ProcessInfo.processInfo.environment
+        let extraPath = "/opt/homebrew/bin:/usr/local/bin:\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin"
+        env["PATH"] = extraPath + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+        proc.environment = env
+
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+
+        do {
+            try proc.run()
+        } catch {
+            return nil
+        }
+
+        let sem = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in sem.signal() }
+        if sem.wait(timeout: .now() + timeout) == .timedOut {
+            proc.terminate()
+            return nil
+        }
+        guard proc.terminationStatus == 0 else { return nil }
+        let out = pipe.fileHandleForReading.readDataToEndOfFile()
+        return String(data: out, encoding: .utf8)
+    }
+
+    private func syncHTTP(_ request: URLRequest) -> String? {
+        let sem = DispatchSemaphore(value: 0)
+        var result: String? = nil
+        let task = URLSession.shared.dataTask(with: request) { data, resp, _ in
+            if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+               let data = data, let text = String(data: data, encoding: .utf8) {
+                result = text
+            }
+            sem.signal()
+        }
+        task.resume()
+        _ = sem.wait(timeout: .now() + 7.0)
+        return result
+    }
+}
