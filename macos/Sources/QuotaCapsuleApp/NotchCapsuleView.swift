@@ -123,14 +123,18 @@ public struct CompactNotchCapsuleView: View {
                 }
                 HStack(spacing: 6) {
                     MiniRingGauge(percent: pool.remainingPercent, accent: QuotaPalette.brandAccent(for: pool.name), size: 17, lineWidth: 2.3)
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2.5) {
                         HStack(spacing: 4) {
                             Text(pool.name)
                                 .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                                .foregroundColor(Color.white.opacity(0.68))
+                                .foregroundColor(Color.white.opacity(0.72))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                             Text("\(pool.remainingPercent)%")
                                 .font(.system(size: 11.5, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundColor(.white)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
@@ -146,7 +150,7 @@ public struct CompactNotchCapsuleView: View {
                                     .frame(width: max(4, geo.size.width * CGFloat(pool.remainingPercent) / 100.0))
                             }
                         }
-                        .frame(width: 66, height: 2.6)
+                        .frame(width: 82, height: 2.8)
                     }
                 }
             }
@@ -396,10 +400,13 @@ public struct ExpandedNotchCardView: View {
                     let isCur = st == activeStyle
                     Button(action: { onSelectStyle?(st) }) {
                         Text(st.localizedTitle(isChinese: isChinese))
-                            .font(.system(size: 10, weight: isCur ? .semibold : .regular, design: .rounded))
-                            .foregroundColor(isCur ? .white : Color.white.opacity(0.60))
+                            .font(.system(size: 10.5, weight: isCur ? .semibold : .regular, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundColor(isCur ? .white : Color.white.opacity(0.62))
+                            .frame(maxWidth: .infinity)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                                     .fill(isCur ? Color(red: 0.220, green: 0.741, blue: 0.973).opacity(0.24) : Color.white.opacity(0.05))

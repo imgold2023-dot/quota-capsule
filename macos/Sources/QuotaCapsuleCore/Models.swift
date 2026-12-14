@@ -28,9 +28,9 @@ public enum MacVisualStyle: String, CaseIterable, Codable {
 
     public func localizedTitle(isChinese: Bool) -> String {
         switch self {
-        case .dynamicNotch: return isChinese ? "灵动极光岛 (Notch)" : "Dynamic Notch"
-        case .appleGlass: return isChinese ? "液态毛玻璃 (Glass)" : "Apple Glass"
-        case .proHud: return isChinese ? "专业仪表 (Pro HUD)" : "Pro HUD"
+        case .dynamicNotch: return isChinese ? "灵动极光岛" : "Dynamic Notch"
+        case .appleGlass: return isChinese ? "液态毛玻璃" : "Apple Glass"
+        case .proHud: return isChinese ? "专业仪表" : "Pro HUD"
         }
     }
 
