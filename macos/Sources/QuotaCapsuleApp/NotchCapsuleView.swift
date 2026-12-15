@@ -185,8 +185,6 @@ public struct CompactNotchCapsuleView: View {
                 .strokeBorder(QuotaPalette.prismGradient, lineWidth: 1.25)
                 .opacity(0.88)
         )
-        .shadow(color: Color.black.opacity(0.55), radius: 14, x: 0, y: 6)
-        .shadow(color: Color(red: 0.220, green: 0.741, blue: 0.973).opacity(0.22), radius: 10, x: 0, y: 0)
     }
 
     /// 风格 2：Apple Liquid Glass（液态霜化毛玻璃）
@@ -249,7 +247,6 @@ public struct CompactNotchCapsuleView: View {
                     lineWidth: 1.0
                 )
         )
-        .shadow(color: Color.black.opacity(0.32), radius: 12, x: 0, y: 5)
     }
 
     /// 风格 3：Studio Display 专业精密仪表（Pro HUD）
@@ -284,7 +281,6 @@ public struct CompactNotchCapsuleView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.45), radius: 10, x: 0, y: 4)
     }
 }
 

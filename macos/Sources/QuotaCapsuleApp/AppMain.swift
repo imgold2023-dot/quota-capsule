@@ -2,8 +2,42 @@ import AppKit
 import SwiftUI
 import QuotaCapsuleCore
 
+private final class FloatingNotchPanel: NSPanel {
+    var onDrop: ((CGPoint) -> Void)?
+    var onDoubleClick: (() -> Void)?
+    private var grabOffset: CGPoint?
+    private var didDrag = false
+
+    // 在窗口层处理整颗胶囊，避免文字、进度条或 SwiftUI 手势截走拖动。
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            grabOffset = CGPoint(x: event.locationInWindow.x - frame.width / 2, y: event.locationInWindow.y - frame.height / 2)
+            didDrag = false
+        case .leftMouseDragged:
+            guard let offset = grabOffset else { return }
+            let mouse = convertPoint(toScreen: event.locationInWindow)
+            let center = CGPoint(x: mouse.x - offset.x, y: mouse.y - offset.y)
+            guard didDrag || hypot(center.x - frame.midX, center.y - frame.midY) >= 3 else { return }
+            didDrag = true
+            guard let target = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? screen else { return }
+            setFrameOrigin(FloatingNotchPlacement.origin(center: center, size: frame.size, in: target.visibleFrame))
+        case .leftMouseUp:
+            guard grabOffset != nil else { return }
+            grabOffset = nil
+            if didDrag {
+                onDrop?(CGPoint(x: frame.midX, y: frame.midY))
+            } else if event.clickCount == 2 {
+                onDoubleClick?()
+            }
+        default:
+            super.sendEvent(event)
+        }
+    }
+}
+
 @MainActor
-final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
+final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     @Published var prefs: MacCapsulePrefs = MacCapsulePrefs.load()
     @Published var snapshots: [HostClient: QuotaSnapshot] = [:]
     @Published var burnMinutes: [String: Int] = [:]
@@ -43,7 +77,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     private func setupFloatingNotchPanel() {
-        let panel = NSPanel(
+        let panel = FloatingNotchPanel(
             contentRect: NSRect(x: 0, y: 0, width: 340, height: 48),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -53,21 +87,39 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         panel.backgroundColor = .clear
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.isMovableByWindowBackground = true
         panel.hasShadow = false
         panel.contentView = NSHostingView(rootView: FloatingNotchRootView(controller: self))
-
-        if let screen = NSScreen.main {
-            let f = screen.visibleFrame
-            let x = f.midX - 170
-            let y = screen.frame.maxY - 52
-            panel.setFrameOrigin(NSPoint(x: x, y: y))
+        panel.onDrop = { [weak self] center in
+            self?.prefs.floatingNotchCenter = center
+            self?.prefs.save()
         }
-
+        panel.onDoubleClick = { [weak self] in
+            guard let self else { return }
+            self.selectStyle(self.prefs.visualStyle.next)
+        }
+        notchPanel = panel
+        panel.delegate = self
+        restoreNotchPosition()
         if prefs.showFloatingNotch {
             panel.orderFrontRegardless()
         }
-        notchPanel = panel
+    }
+
+    private func restoreNotchPosition() {
+        let center = prefs.floatingNotchCenter
+        let savedScreen = center.flatMap { point in NSScreen.screens.first { $0.frame.contains(point) } }
+        guard let panel = notchPanel, let screen = savedScreen ?? NSScreen.main else { return }
+        let origin = FloatingNotchPlacement.origin(
+            center: savedScreen == nil ? nil : center, size: panel.frame.size, in: screen.visibleFrame)
+        panel.setFrameOrigin(origin)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        restoreNotchPosition()
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        restoreNotchPosition()
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
@@ -94,6 +146,7 @@ final class AppController: NSObject, NSApplicationDelegate, ObservableObject {
         prefs.showFloatingNotch.toggle()
         prefs.save()
         if prefs.showFloatingNotch {
+            restoreNotchPosition()
             notchPanel?.orderFrontRegardless()
         } else {
             notchPanel?.orderOut(nil)
@@ -155,10 +208,8 @@ struct FloatingNotchRootView: View {
         let firstReset = snap.pools.compactMap { $0.resetAtIso }.first
         let cd = ResetTimeFormatter.formatCountdown(iso: firstReset)
         CompactNotchCapsuleView(style: controller.prefs.visualStyle, snapshot: snap, countdownText: cd)
-            .onTapGesture(count: 2) {
-                controller.selectStyle(controller.prefs.visualStyle.next)
-            }
-            .padding(8)
+            .fixedSize()
+            .padding(1)
     }
 }
 

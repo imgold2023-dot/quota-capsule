@@ -60,28 +60,45 @@ public enum QuotaParsers {
             return QuotaSnapshot(client: .codex, ok: false, error: "Invalid Codex JSON")
         }
 
-        let root = (obj["rateLimits"] as? [String: Any])
-            ?? ((obj["result"] as? [String: Any])?["rateLimits"] as? [String: Any])
-            ?? obj
+        return parseCodexResult(obj["result"] as? [String: Any] ?? obj)
+    }
+
+    static func parseCodexResult(_ result: [String: Any]) -> QuotaSnapshot {
+        let limits = result["rateLimitsByLimitId"] as? [String: Any]
+        let root =
+            (limits?["codex"] as? [String: Any])
+            ?? (result["rateLimits"] as? [String: Any])
+            ?? result
 
         var pools: [QuotaPool] = []
-        if let primary = root["primary"] as? [String: Any] {
-            let used = (primary["usedPercent"] as? Double) ?? Double(primary["usedPercent"] as? Int ?? 0)
-            let rem = max(0, min(100, Int(round(100.0 - used))))
-            let reset = epochToIso(primary["resetsAt"])
-            pools.append(QuotaPool(id: "5h", name: "5h", remainingPercent: rem, status: QuotaPool.statusFor(percent: rem), resetAtIso: reset))
-        }
-        if let secondary = root["secondary"] as? [String: Any] {
-            let used = (secondary["usedPercent"] as? Double) ?? Double(secondary["usedPercent"] as? Int ?? 0)
-            let rem = max(0, min(100, Int(round(100.0 - used))))
-            let reset = epochToIso(secondary["resetsAt"])
-            pools.append(QuotaPool(id: "7d", name: "7d", remainingPercent: rem, status: QuotaPool.statusFor(percent: rem), resetAtIso: reset))
+        for (key, fallback) in [("primary", "5h"), ("secondary", "7d")] {
+            guard let window = root[key] as? [String: Any],
+                let used = window["usedPercent"] as? NSNumber,
+                CFGetTypeID(used) != CFBooleanGetTypeID()
+            else { continue }
+            let remaining = Int(round(max(0, min(100, 100 - used.doubleValue))))
+            let name = codexWindowName(window["windowDurationMins"] as? Int, fallback: fallback)
+            pools.append(
+                QuotaPool(
+                    id: pools.contains(where: { $0.id == name }) ? key : name,
+                    name: name,
+                    remainingPercent: remaining,
+                    status: QuotaPool.statusFor(percent: remaining),
+                    resetAtIso: epochToIso(window["resetsAt"])
+                ))
         }
 
         if pools.isEmpty {
-            return QuotaSnapshot(client: .codex, ok: false, error: "Codex limits unavailable")
+            return QuotaSnapshot(client: .codex, ok: false, error: I18n.t("未获取到 Codex 额度", "Codex limits unavailable"))
         }
         return QuotaSnapshot(client: .codex, ok: true, pools: pools)
+    }
+
+    private static func codexWindowName(_ minutes: Int?, fallback: String) -> String {
+        guard let minutes = minutes, minutes > 0 else { return fallback }
+        if minutes.isMultiple(of: 1440) { return "\(minutes / 1440)d" }
+        if minutes.isMultiple(of: 60) { return "\(minutes / 60)h" }
+        return "\(minutes)m"
     }
 
     /// 解析 GitHub Copilot internal user API JSON（兼容 Pro 与 Free SKU）
@@ -217,7 +234,7 @@ public final class LiveQuotaService {
     public func fetch(client: HostClient) -> QuotaSnapshot {
         switch client {
         case .antigravity: return fetchAntigravity()
-        case .codex: return fetchCodex()
+        case .codex: return CodexQuotaClient.fetch(environment: cliEnvironment)
         case .copilot: return fetchCopilot()
         case .claudecode: return fetchClaudeCode()
         }
@@ -228,13 +245,6 @@ public final class LiveQuotaService {
             return QuotaSnapshot(client: .antigravity, ok: false, error: "agy CLI not installed")
         }
         return QuotaParsers.parseAntigravityJSON(output)
-    }
-
-    private func fetchCodex() -> QuotaSnapshot {
-        guard let output = runCommand(executable: "/usr/bin/env", args: ["codex", "usage", "--json"], timeout: 5.0) else {
-            return QuotaSnapshot(client: .codex, ok: false, error: "Codex CLI unavailable")
-        }
-        return QuotaParsers.parseCodexJSON(output)
     }
 
     private func fetchCopilot() -> QuotaSnapshot {
@@ -279,14 +289,18 @@ public final class LiveQuotaService {
         return QuotaParsers.parseClaudeCodeJSON(body)
     }
 
+    private var cliEnvironment: [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let extraPath = "/opt/homebrew/bin:/usr/local/bin:\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin"
+        env["PATH"] = extraPath + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+        return env
+    }
+
     private func runCommand(executable: String, args: [String], timeout: TimeInterval) -> String? {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = args
-        var env = ProcessInfo.processInfo.environment
-        let extraPath = "/opt/homebrew/bin:/usr/local/bin:\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin"
-        env["PATH"] = extraPath + ":" + (env["PATH"] ?? "/usr/bin:/bin")
-        proc.environment = env
+        proc.environment = cliEnvironment
 
         let pipe = Pipe()
         proc.standardOutput = pipe

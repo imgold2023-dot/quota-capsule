@@ -74,6 +74,7 @@ jobs:
           rm -rf dist
           mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
           cp .build/release/QuotaCapsule "$APP_DIR/Contents/MacOS/QuotaCapsule"
+          cp QuotaCapsule.icns "$APP_DIR/Contents/Resources/QuotaCapsule.icns"
           chmod +x "$APP_DIR/Contents/MacOS/QuotaCapsule"
 
           cat > "$APP_DIR/Contents/Info.plist" <<EOF
@@ -85,6 +86,8 @@ jobs:
             <string>en</string>
             <key>CFBundleExecutable</key>
             <string>QuotaCapsule</string>
+            <key>CFBundleIconFile</key>
+            <string>QuotaCapsule.icns</string>
             <key>CFBundleIdentifier</key>
             <string>io.github.imgold2023.quota-capsule</string>
             <key>CFBundleInfoDictionaryVersion</key>

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 public enum AppInfo {
@@ -174,6 +175,7 @@ public final class BurnRateTracker {
 public struct MacCapsulePrefs: Codable {
     public var visualStyle: MacVisualStyle = .dynamicNotch
     public var showFloatingNotch: Bool = true
+    public var floatingNotchCenter: CGPoint?
     public var activeClient: HostClient = .antigravity
     public var hasSeenOnboarding: Bool = false
 
@@ -202,6 +204,17 @@ public struct MacCapsulePrefs: Codable {
         if let data = try? encoder.encode(self) {
             try? data.write(to: url, options: .atomic)
         }
+    }
+}
+
+public enum FloatingNotchPlacement {
+    public static func origin(center: CGPoint?, size: CGSize, in area: CGRect) -> CGPoint {
+        let x = (center?.x ?? area.midX) - size.width / 2
+        let y = center.map { $0.y - size.height / 2 } ?? (area.maxY - size.height - 8)
+        return CGPoint(
+            x: max(area.minX, min(x, area.maxX - size.width)),
+            y: max(area.minY, min(y, area.maxY - size.height))
+        )
     }
 }
 

@@ -41,6 +41,111 @@ final class QuotaCapsuleTests: XCTestCase {
         XCTAssertEqual(snap.pools[1].remainingPercent, 88)
     }
 
+    func testCodexWeeklyOnlyPlanUsesReportedWindow() {
+        let json = """
+            {"id":2,"result":{"rateLimits":{
+              "primary":{"usedPercent":26,"windowDurationMins":10080,"resetsAt":1800000000},
+              "secondary":null
+            }}}
+            """
+        let snap = QuotaParsers.parseCodexJSON(json)
+        XCTAssertEqual(snap.pools.map(\.name), ["7d"])
+        XCTAssertEqual(snap.lowestRemainingPercent, 74)
+        XCTAssertEqual(snap.pools.first?.resetAtIso, "2027-01-15T08:00:00Z")
+    }
+
+    func testCodexSelectsCodexBucketFromKeyedLimits() {
+        let json = """
+            {"result":{"rateLimitsByLimitId":{
+              "other":{"primary":{"usedPercent":97}},
+              "codex":{"primary":{"usedPercent":15,"windowDurationMins":300},
+                       "secondary":{"usedPercent":80,"windowDurationMins":10080}}
+            }}}
+            """
+        let snap = QuotaParsers.parseCodexJSON(json)
+        XCTAssertEqual(snap.pools.map(\.name), ["5h", "7d"])
+        XCTAssertEqual(snap.pools.map(\.remainingPercent), [85, 20])
+    }
+
+    func testCodexMissingUsageDoesNotShowFullQuota() {
+        let snap = QuotaParsers.parseCodexJSON(#"{"primary":{},"secondary":{"usedPercent":null}}"#)
+        XCTAssertFalse(snap.ok)
+        XCTAssertTrue(snap.pools.isEmpty)
+    }
+
+    func testCodexBundledCLIHandshakeAndResponseFiltering() throws {
+        let snap = try queryCodexFixture(
+            bundled: true,
+            script: #"""
+                [ "$1" = app-server ] || exit 1
+                IFS= read -r init
+                case "$init" in *'"initialize"'*) ;; *) exit 2 ;; esac
+                echo '{"id":1,"result":{}}'
+                echo '{"method":"configWarning","params":{}}'
+                IFS= read -r ack
+                case "$ack" in *'"initialized"'*) ;; *) exit 3 ;; esac
+                IFS= read -r query
+                case "$query" in *'account/rateLimits/read'*) ;; *) exit 4 ;; esac
+                echo '{"id":20,"result":{"rateLimits":{"primary":{"usedPercent":99}}}}'
+                echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":8,"windowDurationMins":10080}}}}'
+                IFS= read -r eof || exit 0
+                """#)
+        XCTAssertEqual(snap.lowestRemainingPercent, 92, snap.error ?? "")
+        XCTAssertEqual(snap.pools.first?.name, "7d")
+    }
+
+    func testCodexAuthenticationErrorDoesNotLeakServerMessage() throws {
+        let snap = try queryCodexFixture(
+            script: #"""
+                read -r init
+                echo '{"id":1,"result":{}}'
+                read -r ack
+                read -r query
+                echo '{"id":2,"error":{"code":-32600,"message":"codex account authentication required to read rate limits (private detail)"}}'
+                """#)
+        XCTAssertFalse(snap.ok)
+        XCTAssertEqual(snap.error, I18n.t("请用 ChatGPT 账号登录 Codex", "Sign in to Codex with ChatGPT"))
+    }
+
+    func testCodexTimesOutOnIncompleteResponse() throws {
+        let snap = try queryCodexFixture(
+            timeout: 0.2,
+            script: #"""
+                read -r init
+                printf '%s' '{"id":1'
+                read -r next
+                """#)
+        XCTAssertFalse(snap.ok)
+        XCTAssertEqual(snap.error, I18n.t("Codex 额度同步超时", "Codex quota sync timed out"))
+    }
+
+    func testCodexHandlesClosedInputAfterInitialization() throws {
+        let snap = try queryCodexFixture(
+            script: #"""
+                read -r init
+                exec 0<&-
+                echo '{"id":1,"result":{}}'
+                """#)
+        XCTAssertFalse(snap.ok)
+        XCTAssertTrue(snap.pools.isEmpty)
+    }
+
+    private func queryCodexFixture(bundled: Bool = false, timeout: TimeInterval = 3, script: String) throws -> QuotaSnapshot {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let path = bundled ? "Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex" : "codex"
+        let cli = home.appendingPathComponent(path)
+        try fm.createDirectory(at: cli.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: home) }
+        if bundled {
+            // PATH 中同名目录有执行权限，也应继续查找应用内的 CLI。
+            try fm.createDirectory(at: home.appendingPathComponent("codex"), withIntermediateDirectories: false)
+        }
+        try ("#!/bin/sh\nset -eu\n" + script + "\n").write(to: cli, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+        return CodexQuotaClient.fetch(environment: ["HOME": home.path, "PATH": home.path], timeout: timeout)
+    }
+
     func testCopilotParserSupportsProAndFreeSKU() {
         let proJson = """
         {
@@ -105,6 +210,35 @@ final class QuotaCapsuleTests: XCTestCase {
         XCTAssertEqual(MacVisualStyle.dynamicNotch.next, .appleGlass)
         XCTAssertEqual(MacVisualStyle.appleGlass.next, .proHud)
         XCTAssertEqual(MacVisualStyle.proHud.next, .dynamicNotch)
+    }
+
+    func testFloatingNotchRestoresSavedCenterAfterSizeChange() throws {
+        let json = """
+            {"visualStyle":"notch","activeClient":"codex","showFloatingNotch":true,"hasSeenOnboarding":false,
+             "floatingNotchCenter":[-500,360]}
+            """
+        let prefs = try JSONDecoder().decode(MacCapsulePrefs.self, from: Data(json.utf8))
+        let encoded = try JSONEncoder().encode(prefs)
+        let saved = try JSONDecoder().decode(MacCapsulePrefs.self, from: encoded)
+        let area = CGRect(x: -1440, y: 40, width: 1440, height: 820)
+        for width in [160.0, 340.0] {
+            let size = CGSize(width: width, height: 40)
+            let origin = FloatingNotchPlacement.origin(center: saved.floatingNotchCenter, size: size, in: area)
+            XCTAssertEqual(origin, CGPoint(x: -500 - width / 2, y: 340))
+        }
+    }
+
+    func testFloatingNotchSupportsOldPrefsAndClampsToVisibleScreen() throws {
+        let json = #"{"visualStyle":"glass","activeClient":"codex","showFloatingNotch":true,"hasSeenOnboarding":false}"#
+        let prefs = try JSONDecoder().decode(MacCapsulePrefs.self, from: Data(json.utf8))
+        XCTAssertEqual(prefs.activeClient, .codex)
+        XCTAssertNil(prefs.floatingNotchCenter)
+        let area = CGRect(x: 0, y: 40, width: 1440, height: 820)
+        let size = CGSize(width: 180, height: 40)
+        let initial = FloatingNotchPlacement.origin(center: nil, size: size, in: area)
+        XCTAssertEqual(initial, CGPoint(x: 630, y: 812))
+        let edge = FloatingNotchPlacement.origin(center: CGPoint(x: 1436, y: 45), size: size, in: area)
+        XCTAssertEqual(edge, CGPoint(x: 1260, y: 40))
     }
 
     func testMcpStdioServerProtocolAllClients() {
