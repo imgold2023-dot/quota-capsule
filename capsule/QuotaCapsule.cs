@@ -30,10 +30,18 @@ namespace AntigravityQuotaCapsule
     public static class I18n
     {
         private static bool _isChinese = DetectSystemChinese();
+        private static bool _hasCliOverride = false;
 
         public static bool IsChinese
         {
             get { return _isChinese; }
+        }
+
+        public static string NormalizePreference(string pref)
+        {
+            if (string.Equals(pref, "zh", StringComparison.OrdinalIgnoreCase)) return "zh";
+            if (string.Equals(pref, "en", StringComparison.OrdinalIgnoreCase)) return "en";
+            return "auto";
         }
 
         private static bool DetectSystemChinese()
@@ -65,7 +73,17 @@ namespace AntigravityQuotaCapsule
 
         public static void SetLanguageOverride(bool isChinese)
         {
+            _hasCliOverride = true;
             _isChinese = isChinese;
+        }
+
+        public static void ApplyPreference(string pref, bool fromUserClick)
+        {
+            if (!fromUserClick && _hasCliOverride) return;
+            string norm = NormalizePreference(pref);
+            if (norm == "zh") _isChinese = true;
+            else if (norm == "en") _isChinese = false;
+            else _isChinese = DetectSystemChinese();
         }
 
         public static string T(string zh, string en)
@@ -738,6 +756,9 @@ namespace AntigravityQuotaCapsule
 
         [DataMember(Name = "hasSeenOnboarding")]
         public bool HasSeenOnboarding { get; set; }
+
+        [DataMember(Name = "languagePreference")]
+        public string LanguagePreference { get; set; }
 
         public static CapsulePrefs CreateDefault()
         {
@@ -3143,6 +3164,10 @@ namespace AntigravityQuotaCapsule
         private MenuItem _styleGlassMenuItem;
         private MenuItem _styleTerminalMenuItem;
         private MenuItem _microModeMenuItem;
+        private MenuItem _langParentMenuItem;
+        private MenuItem _langAutoMenuItem;
+        private MenuItem _langZhMenuItem;
+        private MenuItem _langEnMenuItem;
         private ContextMenu _contextMenu;
         private Popup _hoverCardPopup;
         private Border _hoverCardBorder;
@@ -3242,6 +3267,7 @@ namespace AntigravityQuotaCapsule
             _antigravitySnapshotPath = System.IO.Path.Combine(dataDir, "quota_snapshot.json");
             _prefsPath = System.IO.Path.Combine(dataDir, "capsule_prefs.json");
             _prefs = LoadPrefs();
+            I18n.ApplyPreference(_prefs.LanguagePreference, fromUserClick: false);
 
             Title = "Quota Capsule";
             WindowStyle = WindowStyle.None;
@@ -3720,6 +3746,22 @@ namespace AntigravityQuotaCapsule
                                     return;
                                 }
                             }
+                            if (_langParentMenuItem != null && _langParentMenuItem.IsSubmenuOpen)
+                            {
+                                if (IsPointInsideVisual(_langAutoMenuItem, clickX, clickY) ||
+                                    IsPointInsideVisual(_langZhMenuItem, clickX, clickY) ||
+                                    IsPointInsideVisual(_langEnMenuItem, clickX, clickY))
+                                {
+                                    return;
+                                }
+                                var langPopup = _langParentMenuItem.Template != null
+                                    ? _langParentMenuItem.Template.FindName("PART_Popup", _langParentMenuItem) as Popup
+                                    : null;
+                                if (langPopup != null && langPopup.Child != null && IsPointInsideVisual(langPopup.Child, clickX, clickY))
+                                {
+                                    return;
+                                }
+                            }
                         }
                         catch
                         {
@@ -4192,6 +4234,17 @@ namespace AntigravityQuotaCapsule
             styleMenu.DropDownItems.Add(termItem);
             styleMenu.DropDownItems.Add(microItem);
 
+            var langMenu = new WinForms.ToolStripMenuItem(I18n.T("语言 (Language)", "Language"));
+            var langAutoItem = new WinForms.ToolStripMenuItem(I18n.T("跟随系统 (Auto)", "Auto (System)"));
+            var langZhItem = new WinForms.ToolStripMenuItem("简体中文");
+            var langEnItem = new WinForms.ToolStripMenuItem("English");
+            langAutoItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchLanguagePreference("auto")));
+            langZhItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchLanguagePreference("zh")));
+            langEnItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SwitchLanguagePreference("en")));
+            langMenu.DropDownItems.Add(langAutoItem);
+            langMenu.DropDownItems.Add(langZhItem);
+            langMenu.DropDownItems.Add(langEnItem);
+
             var alwaysShowItem = new WinForms.ToolStripMenuItem(I18n.T("始终显示（切软件不隐藏）", "Always Visible"));
             alwaysShowItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -4239,12 +4292,17 @@ namespace AntigravityQuotaCapsule
                 glassItem.Checked = cur == "glass";
                 termItem.Checked = cur == "terminal";
                 microItem.Checked = cur == "micro";
+                string lp = I18n.NormalizePreference(_prefs != null ? _prefs.LanguagePreference : null);
+                langAutoItem.Checked = lp == "auto";
+                langZhItem.Checked = lp == "zh";
+                langEnItem.Checked = lp == "en";
                 alwaysShowItem.Checked = _prefs.AlwaysShow;
             };
 
             menu.Items.Add(locateItem);
             menu.Items.Add(refreshItem);
             menu.Items.Add(styleMenu);
+            menu.Items.Add(langMenu);
             menu.Items.Add(alwaysShowItem);
             menu.Items.Add(guideItem);
             menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -5100,6 +5158,34 @@ namespace AntigravityQuotaCapsule
             }));
         }
 
+        private void SwitchLanguagePreference(string pref)
+        {
+            string normalized = I18n.NormalizePreference(pref);
+            _prefs.LanguagePreference = normalized;
+            SavePrefs();
+            I18n.ApplyPreference(normalized, fromUserClick: true);
+
+            // 实时热刷新胶囊菜单、托盘菜单、托盘提示与当前额度显示（零重启生效）
+            BuildContextMenu();
+            if (_trayIcon != null)
+            {
+                try
+                {
+                    var oldMenu = _trayMenu;
+                    _trayMenu = BuildTrayContextMenu();
+                    _trayIcon.ContextMenuStrip = _trayMenu;
+                    if (oldMenu != null) oldMenu.Dispose();
+                }
+                catch { }
+            }
+            UpdateTrayTooltip();
+            RenderPools(force: true);
+            _agPollSignal.Set();
+            _codexPollSignal.Set();
+            _claudePollSignal.Set();
+            _copilotPollSignal.Set();
+        }
+
         private void BuildContextMenu()
         {
             var menu = new ContextMenu
@@ -5195,6 +5281,43 @@ namespace AntigravityQuotaCapsule
             _styleParentMenuItem.Items.Add(_styleTerminalMenuItem);
             _styleParentMenuItem.Items.Add(_microModeMenuItem);
 
+            string curLangPref = I18n.NormalizePreference(_prefs != null ? _prefs.LanguagePreference : null);
+            _langAutoMenuItem = new MenuItem
+            {
+                Header = I18n.T("跟随系统 (Auto)", "Auto (System)"),
+                IsCheckable = true,
+                IsChecked = curLangPref == "auto",
+                Style = itemStyle
+            };
+            _langAutoMenuItem.Click += (s, e) => SwitchLanguagePreference("auto");
+
+            _langZhMenuItem = new MenuItem
+            {
+                Header = "简体中文",
+                IsCheckable = true,
+                IsChecked = curLangPref == "zh",
+                Style = itemStyle
+            };
+            _langZhMenuItem.Click += (s, e) => SwitchLanguagePreference("zh");
+
+            _langEnMenuItem = new MenuItem
+            {
+                Header = "English",
+                IsCheckable = true,
+                IsChecked = curLangPref == "en",
+                Style = itemStyle
+            };
+            _langEnMenuItem.Click += (s, e) => SwitchLanguagePreference("en");
+
+            _langParentMenuItem = new MenuItem
+            {
+                Header = I18n.T("语言 (Language)", "Language"),
+                Style = itemStyle
+            };
+            _langParentMenuItem.Items.Add(_langAutoMenuItem);
+            _langParentMenuItem.Items.Add(_langZhMenuItem);
+            _langParentMenuItem.Items.Add(_langEnMenuItem);
+
             var alwaysShowItem = new MenuItem
             {
                 Header = I18n.T("始终显示（切软件不隐藏）", "Always Visible"),
@@ -5230,6 +5353,7 @@ namespace AntigravityQuotaCapsule
             menu.Items.Add(_installAgyMenuItem);
             menu.Items.Add(_loginAgyMenuItem);
             menu.Items.Add(_styleParentMenuItem);
+            menu.Items.Add(_langParentMenuItem);
             menu.Items.Add(alwaysShowItem);
             menu.Items.Add(resetPosItem);
             menu.Items.Add(_updateMenuItem);
@@ -5253,6 +5377,10 @@ namespace AntigravityQuotaCapsule
                 if (_styleGlassMenuItem != null) _styleGlassMenuItem.IsChecked = openStyle == "glass";
                 if (_styleTerminalMenuItem != null) _styleTerminalMenuItem.IsChecked = openStyle == "terminal";
                 if (_microModeMenuItem != null) _microModeMenuItem.IsChecked = openStyle == "micro";
+                string openLang = I18n.NormalizePreference(_prefs != null ? _prefs.LanguagePreference : null);
+                if (_langAutoMenuItem != null) _langAutoMenuItem.IsChecked = openLang == "auto";
+                if (_langZhMenuItem != null) _langZhMenuItem.IsChecked = openLang == "zh";
+                if (_langEnMenuItem != null) _langEnMenuItem.IsChecked = openLang == "en";
 
                 if (_isUpdating)
                 {

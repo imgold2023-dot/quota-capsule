@@ -294,6 +294,7 @@ public struct ExpandedNotchCardView: View {
     public let isChinese: Bool
     public var onSelectClient: ((HostClient) -> Void)?
     public var onSelectStyle: ((MacVisualStyle) -> Void)?
+    public var onToggleLanguage: (() -> Void)?
     public var onRefresh: (() -> Void)?
     public var onToggleFloating: (() -> Void)?
     public var onCheckUpdate: (() -> Void)?
@@ -308,6 +309,7 @@ public struct ExpandedNotchCardView: View {
         isChinese: Bool = I18n.isChinese,
         onSelectClient: ((HostClient) -> Void)? = nil,
         onSelectStyle: ((MacVisualStyle) -> Void)? = nil,
+        onToggleLanguage: (() -> Void)? = nil,
         onRefresh: (() -> Void)? = nil,
         onToggleFloating: (( ) -> Void)? = nil,
         onCheckUpdate: (() -> Void)? = nil,
@@ -321,6 +323,7 @@ public struct ExpandedNotchCardView: View {
         self.isChinese = isChinese
         self.onSelectClient = onSelectClient
         self.onSelectStyle = onSelectStyle
+        self.onToggleLanguage = onToggleLanguage
         self.onRefresh = onRefresh
         self.onToggleFloating = onToggleFloating
         self.onCheckUpdate = onCheckUpdate
@@ -347,9 +350,20 @@ public struct ExpandedNotchCardView: View {
                         .background(Capsule().fill(Color(red: 0.220, green: 0.741, blue: 0.973).opacity(0.16)))
                 }
                 Spacer()
-                Text("v\(AppInfo.version)")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundColor(Color.white.opacity(0.48))
+                HStack(spacing: 6) {
+                    Button(action: { onToggleLanguage?() }) {
+                        Text(isChinese ? "EN" : "中文")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(Color.white.opacity(0.76))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                    Text("v\(AppInfo.version)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundColor(Color.white.opacity(0.48))
+                }
             }
 
             // 4 大客户端切换药丸栏

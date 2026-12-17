@@ -51,6 +51,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     private var pollTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        I18n.applyPreference(prefs.languagePreference)
         NSApp.setActivationPolicy(.accessory)
         setupMenuBar()
         setupFloatingNotchPanel()
@@ -141,6 +142,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         prefs.activeClient = client
         prefs.save()
         updateMenuBarVisual()
+    }
+
+    func toggleLanguage() {
+        let nextIsZh = !I18n.isChinese
+        prefs.languagePreference = nextIsZh ? "zh" : "en"
+        I18n.applyPreference(prefs.languagePreference)
+        prefs.save()
+        refreshAllClients()
     }
 
     func selectStyle(_ style: MacVisualStyle) {
@@ -262,8 +271,10 @@ struct PopoverRootView: View {
             snapshot: controller.currentSnapshot(),
             burnMinutesByPool: controller.burnMinutes,
             updateStatusText: controller.updateStatusText,
+            isChinese: I18n.isChinese,
             onSelectClient: { controller.selectClient($0) },
             onSelectStyle: { controller.selectStyle($0) },
+            onToggleLanguage: { controller.toggleLanguage() },
             onRefresh: { controller.refreshAllClients() },
             onToggleFloating: { controller.toggleFloatingNotch() },
             onCheckUpdate: { controller.checkForUpdates() },

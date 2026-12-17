@@ -354,4 +354,16 @@ final class QuotaCapsuleTests: XCTestCase {
         XCTAssertNotNil(MacAutoUpdater.currentAppBundleURL(executablePath: "/Applications/QuotaCapsule.app"))
         XCTAssertNil(MacAutoUpdater.currentAppBundleURL(executablePath: "/tmp/build/QuotaCapsule"))
     }
+
+    func testI18nLanguagePreferenceSwitching() {
+        defer { I18n.applyPreference("auto") }
+        I18n.applyPreference("zh")
+        XCTAssertTrue(I18n.isChinese)
+        XCTAssertEqual(I18n.t("周限", "Wk"), "周限")
+        I18n.applyPreference("en")
+        XCTAssertFalse(I18n.isChinese)
+        XCTAssertEqual(I18n.t("周限", "Wk"), "Wk")
+        I18n.applyPreference("auto")
+        XCTAssertNil(I18n.languageOverride)
+    }
 }

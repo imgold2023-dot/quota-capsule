@@ -58,6 +58,17 @@ public enum I18n {
         return false
     }
 
+    public static func applyPreference(_ pref: String?) {
+        let lower = (pref ?? "auto").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower == "zh" {
+            languageOverride = true
+        } else if lower == "en" {
+            languageOverride = false
+        } else {
+            languageOverride = nil
+        }
+    }
+
     public static func t(_ zh: String, _ en: String) -> String {
         return isChinese ? zh : en
     }
@@ -178,6 +189,7 @@ public struct MacCapsulePrefs: Codable {
     public var floatingNotchCenter: CGPoint?
     public var activeClient: HostClient = .antigravity
     public var hasSeenOnboarding: Bool = false
+    public var languagePreference: String? = "auto"
 
     public init() {}
 
