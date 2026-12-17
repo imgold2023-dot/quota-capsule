@@ -1,7 +1,7 @@
 {
   "name": "quota-capsule",
   "displayName": "Quota Capsule",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "description": "Windows 悬浮窗显示 AI 剩余额度与重置时间，支持 MCP。 / Windows HUD for AI quotas and reset times with MCP support.",
   "author": {
     "name": "imgold2023-dot",
