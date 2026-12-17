@@ -14,7 +14,14 @@
 
 </div>
 
-纯原生单文件 Windows WPF 悬浮额度胶囊（仅约 **122 KB**，**无需 Node.js、无冗余侧边栏、不写 Windows 注册表开机自启**）。平时完全透明无边框融进 **Antigravity 2.0** 或 **OpenAI Codex** 窗口边缘，抬眼即见模型剩余额度与满血重置倒计时。
+在 Windows 和 macOS 上查看 AI 编程工具的剩余额度和重置时间。 Windows 使用原生 WPF 单文件，macOS 使用 Swift 菜单栏应用。
+
+## [v3.2.1 · macOS 更新 / macOS updates](https://github.com/imgold2023-dot/quota-capsule/releases/tag/v3.2.1)
+
+- **Codex 额度**。从 Finder 启动时也会查找独立安装及 Codex、ChatGPT 应用内的 CLI。通过 `codex app-server` 查询额度，按实际窗口时长显示，仅有周额度时显示 7d。缺少用量数据时不再显示 100%。
+- **跨屏拖动**。按住胶囊任意位置拖动，重启后恢复位置。双击仍可切换样式。
+- **显示修复**。修复倒计时截断和矩形阴影，加入 macOS 应用图标。未登录、超时及 CLI 启动失败时分别提示。
+- **Windows**。同步版本号，功能与 v3.2.0 相同。
 
 ## 视觉预览
 
@@ -32,7 +39,7 @@
   <img src="docs/assets/mac-preview.png" width="760" alt="Quota Capsule macOS 特供版预览：Dynamic Notch 灵动极光岛、Apple Glass 液态毛玻璃、Pro HUD 专业仪表与 Menu Bar 实时动态额度圆环" />
 </p>
 
-## 核心特性（v3.2.0）
+## 核心特性（v3.2.1）
 
 - **五种同级高颜值形态（Windows）+ 三套 Mac 特供风格（macOS）**：
   - **无界融屏（Ghost HUD，默认）**：平时透明无边框直接融进宿主顶栏，实时像素采样自动适配深浅底色与字色；品牌原色矢量图标，零视觉噪音。
@@ -53,7 +60,7 @@
   - 吸附左右侧边缘自动切换为紧凑上下结构并保持锁定，仅在主动吸附顶部或底部时恢复横排。
 - **四大主流 AI 编程客户端官方实时通道 & 联动启停**：
   - **Antigravity 2.0**：每 20 秒后台调用官方 `agy usage --json`（直接复用本机凭据，无过期旧缓存误闪）。
-  - **OpenAI Codex**：每 15 秒后台调用 Codex 官方 `codex app-server --stdio`（`account/rateLimits/read`）。
+  - **OpenAI Codex**：Windows 每 15 秒后台调用 `codex app-server --stdio`（`account/rateLimits/read`）。
   - **VS Code（智能多扩展聚合）**：自动扫描本机已安装的 `openai.chatgpt`（Codex）、`anthropic.claude` 与 `github.copilot` 扩展，同框聚合展示真实剩余额度（完美兼容 GitHub Copilot Pro 与 Free 账号，复用本机 `gh auth token` 或 Copilot 凭据）。
   - **Claude Code**：自动识别终端与 VS Code 中运行的 Claude Code 会话，通过本地 OAuth 凭据实时查询 5 小时与 7 天周池剩余额度及重置时间。
   - 4 大客户端各自独立保存悬浮坐标与横竖排停靠状态；随客户端窗口自动显隐、自动联动启停，不进任务栏、不进 `Alt+Tab`、不抢键盘焦点。
@@ -97,7 +104,7 @@ scoop install quota-capsule/quota-capsule
 ```
 
 ### 方式四：绿色单文件免安装试用（最快体验）
-直接从 [Releases](https://github.com/imgold2023-dot/quota-capsule/releases/latest) 下载 **`QuotaCapsule.exe`**（约 122 KB），双击即可运行，支持后台无感自动更新。
+直接从 [Releases](https://github.com/imgold2023-dot/quota-capsule/releases/latest) 下载 **`QuotaCapsule.exe`**（约 174 KB），双击即可运行，支持后台无感自动更新。
 
 ### 方式五：本地脚本一键配置双端联动
 下载仓库 ZIP 解压后直接双击 **`一键安装.bat`**（或在终端运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`）：
@@ -152,7 +159,8 @@ quota-capsule/
 │   ├── assets/logo.svg
 │   └── dist/QuotaCapsule.exe
 ├── mcp_config.json                 # Antigravity 零 Node 联动配置
-├── dist/QuotaCapsule.exe           # ~122 KB 纯原生单文件悬浮胶囊
+├── dist/QuotaCapsule.exe           # ~174 KB 纯原生单文件悬浮胶囊
+├── macos/                         # Swift · macOS
 ├── capsule/
 │   ├── QuotaCapsule.cs             # Windows 原生 WPF 完整源码
 │   └── build-capsule.ps1           # 使用系统自带 .NET csc.exe 编译
@@ -161,6 +169,6 @@ quota-capsule/
 └── 一键卸载.bat / uninstall.ps1     # 一键干净卸载
 ```
 
-## License
+## 许可证 / License
 
 [MIT](LICENSE)

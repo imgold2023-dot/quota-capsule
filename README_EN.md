@@ -14,7 +14,14 @@
 
 </div>
 
-A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.js, zero cluttered sidebar, zero Windows Registry autorun**). It blends transparently into the title bar or edge of **Antigravity 2.0** and **OpenAI Codex**, giving you instant visibility into remaining model quotas and reset countdowns without ever clicking or losing focus.
+Track remaining AI coding quotas and reset times on Windows and macOS. Windows uses a standalone WPF executable. macOS uses a native Swift menu bar app.
+
+## [v3.2.1 · macOS 更新 / macOS updates](https://github.com/imgold2023-dot/quota-capsule/releases/tag/v3.2.1)
+
+- **Codex quotas**. When launched from Finder, the app looks for standalone and bundled Codex or ChatGPT CLIs. It queries `codex app-server` and uses the reported duration, so weekly-only plans show 7d. Missing usage no longer appears as 100% remaining.
+- **Multiple displays**. Drag anywhere on the capsule to move it between displays. Its position persists across restarts. Double-click to switch styles.
+- **Display fixes**. Fixed clipped countdowns and rectangular shadows, added a macOS app icon and separate messages for sign-in, timeout and CLI startup errors.
+- **Windows**. Version bump only. Functionality is unchanged from v3.2.0.
 
 ## Visual Preview
 
@@ -32,7 +39,7 @@ A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.j
   <img src="docs/assets/mac-preview.png" width="760" alt="Quota Capsule macOS Exclusive Preview: Dynamic Notch, Apple Glass, Pro HUD, Expanded Card & Live Menu Bar Quota Rings" />
 </p>
 
-## Key Features (v3.2.0)
+## Key Features (v3.2.1)
 
 - **Five Peer Visual Modes (Windows) + Three Signature macOS Styles**:
   - **Ghost HUD (Default)**: Completely borderless and transparent, sampling host window luminance in real time to adapt text contrast automatically with true-color brand vector icons.
@@ -53,7 +60,7 @@ A pure native single-binary Windows WPF floating HUD (**~122 KB**, **zero Node.j
   - Docking to the left or right edge automatically switches to a compact vertical stack and stays locked vertically until docked back to the top or bottom.
 - **Four Major AI Coding Clients & Automatic Lifecycle**:
   - **Antigravity 2.0**: Syncs every 20s via official `agy usage --json` using your existing local credentials.
-  - **OpenAI Codex**: Syncs every 15s via official `codex app-server --stdio` (`account/rateLimits/read`).
+  - **OpenAI Codex**: Windows syncs every 15s via `codex app-server --stdio` (`account/rateLimits/read`).
   - **VS Code (Smart Multi-Extension Aggregation)**: Automatically detects installed `openai.chatgpt` (Codex), `anthropic.claude`, and `github.copilot` extensions and displays combined real-time quotas side by side (supports both Copilot Pro and Free tiers via local Copilot credentials or `gh auth token`).
   - **Claude Code**: Detects Claude Code terminal and VS Code sessions and queries live 5-hour & 7-day OAuth quota pools.
   - Remembers independent position & vertical/horizontal layout per client; never shows in taskbar or `Alt+Tab`, never steals focus.
@@ -97,7 +104,7 @@ scoop install quota-capsule/quota-capsule
 ```
 
 ### Option 4: Portable Single Binary (Fastest Try)
-Download **`QuotaCapsule.exe`** (~122 KB) from [Releases](https://github.com/imgold2023-dot/quota-capsule/releases/latest) and double-click to run (includes silent auto-updates).
+Download **`QuotaCapsule.exe`** (~174 KB) from [Releases](https://github.com/imgold2023-dot/quota-capsule/releases/latest) and double-click to run (includes silent auto-updates).
 
 ### Option 5: Local One-Click Setup (Both Clients)
 Download and extract the repo ZIP, then run:
@@ -153,7 +160,8 @@ quota-capsule/
 │   ├── assets/logo.svg
 │   └── dist/QuotaCapsule.exe
 ├── mcp_config.json                 # Zero-Node Antigravity lifecycle config
-├── dist/QuotaCapsule.exe           # ~122 KB native single-binary HUD
+├── dist/QuotaCapsule.exe           # ~174 KB native single-binary HUD
+├── macos/                         # Swift · macOS
 ├── capsule/
 │   ├── QuotaCapsule.cs             # Complete Windows WPF source code
 │   └── build-capsule.ps1           # Builds with built-in .NET csc.exe
@@ -162,6 +170,6 @@ quota-capsule/
 └── uninstall.ps1 / 一键卸载.bat     # Clean uninstaller
 ```
 
-## License
+## 许可证 / License
 
 [MIT](LICENSE)

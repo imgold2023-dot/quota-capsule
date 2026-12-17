@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 public enum AppInfo {
-    public static let version = "3.2.0"
+    public static let version = "3.2.1"
     public static let githubRepoUrl = "https://github.com/imgold2023-dot/quota-capsule"
 }
 

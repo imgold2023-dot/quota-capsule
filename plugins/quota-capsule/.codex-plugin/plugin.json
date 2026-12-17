@@ -1,7 +1,7 @@
 {
   "name": "quota-capsule",
-  "version": "3.2.0",
-  "description": "Minimal native Windows floating quota HUD for Codex and Antigravity. Automatically attaches to the active client header, syncs real-time remaining quotas, supports animated switching between Ghost HUD and Mechanical LED themes, and stays completely out of the way when switching apps.",
+  "version": "3.2.1",
+  "description": "Windows 悬浮窗显示 AI 剩余额度与重置时间，支持 MCP。 / Windows HUD for AI quotas and reset times with MCP support.",
   "author": {
     "name": "imgold2023-dot",
     "url": "https://github.com/imgold2023-dot"
@@ -20,8 +20,8 @@
   ],
   "interface": {
     "displayName": "Quota Capsule",
-    "shortDescription": "Real-time floating quota HUD for Codex & Antigravity (Windows)",
-    "longDescription": "Quota Capsule is a lightweight, zero-Node.js native Windows floating HUD that displays real-time remaining model quotas directly on top of your Codex or Antigravity window header. Features Ghost HUD and Mechanical LED styles with smooth animations, automatic theme adaptation, and silent GitHub Releases auto-updates.",
+    "shortDescription": "Windows 额度悬浮窗 / Windows quota HUD",
+    "longDescription": "Windows 悬浮窗显示 AI 剩余额度与重置时间，支持 MCP。 / Windows HUD for AI quotas and reset times with MCP support. 双击切换五种样式。 / Double-click to cycle through five styles. Antigravity · Codex · VS Code · Claude Code",
     "developerName": "imgold2023-dot",
     "category": "Developer Tools",
     "capabilities": [
@@ -29,7 +29,7 @@
     ],
     "websiteURL": "https://github.com/imgold2023-dot/quota-capsule",
     "defaultPrompt": [
-      "Ensure the Quota Capsule floating HUD is running"
+      "确保额度悬浮窗正在运行 / Ensure Quota Capsule is running"
     ],
     "brandColor": "#18181B",
     "logo": "./assets/logo.svg",
