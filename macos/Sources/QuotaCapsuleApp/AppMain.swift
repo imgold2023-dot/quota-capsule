@@ -41,6 +41,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
     @Published var prefs: MacCapsulePrefs = MacCapsulePrefs.load()
     @Published var snapshots: [HostClient: QuotaSnapshot] = [:]
     @Published var burnMinutes: [String: Int] = [:]
+    @Published var updateStatusText: String? = nil
 
     private let service = LiveQuotaService()
     private let burnTracker = BurnRateTracker()
@@ -59,6 +60,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
             Task { @MainActor in
                 self?.refreshAllClients()
             }
+        }
+
+        // 启动每 6 小时后台静默自动更新（SHA256 强校验 + 原子替换 .app + 自动重启）
+        MacAutoUpdater.shared.startBackgroundSchedule {
+            NSApp.terminate(nil)
         }
     }
 
@@ -187,6 +193,39 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         burnMinutes = map
     }
 
+    func checkForUpdates() {
+        updateStatusText = I18n.t("检查更新中...", "Checking...")
+        MacAutoUpdater.shared.checkAndInstallIfNeeded(
+            silent: false,
+            onBeforeExit: {
+                NSApp.terminate(nil)
+            },
+            completion: { [weak self] outcome in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    switch outcome {
+                    case .upToDate(let cur):
+                        self.updateStatusText = I18n.t("已是最新 v\(cur)", "Up to date v\(cur)")
+                    case .updatedAndRestarting(let ver):
+                        self.updateStatusText = I18n.t("已更新至 v\(ver)，重启中...", "Updated to v\(ver)...")
+                    case .availableNotAppBundle(let ver):
+                        self.updateStatusText = I18n.t("发现新版本 v\(ver)", "v\(ver) available")
+                        if let url = URL(string: "\(AppInfo.githubRepoUrl)/releases/latest") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    case .skippedBusy:
+                        self.updateStatusText = I18n.t("正在更新中...", "Updating...")
+                    case .failed:
+                        self.updateStatusText = I18n.t("检查失败，请稍后重试", "Update check failed")
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+                        self?.updateStatusText = nil
+                    }
+                }
+            }
+        )
+    }
+
     private func updateMenuBarVisual() {
         guard let btn = statusItem?.button else { return }
         let snap = currentSnapshot()
@@ -222,10 +261,12 @@ struct PopoverRootView: View {
             activeStyle: controller.prefs.visualStyle,
             snapshot: controller.currentSnapshot(),
             burnMinutesByPool: controller.burnMinutes,
+            updateStatusText: controller.updateStatusText,
             onSelectClient: { controller.selectClient($0) },
             onSelectStyle: { controller.selectStyle($0) },
             onRefresh: { controller.refreshAllClients() },
             onToggleFloating: { controller.toggleFloatingNotch() },
+            onCheckUpdate: { controller.checkForUpdates() },
             onQuit: { NSApp.terminate(nil) }
         )
         .padding(8)

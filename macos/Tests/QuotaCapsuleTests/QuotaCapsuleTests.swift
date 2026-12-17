@@ -23,6 +23,47 @@ final class QuotaCapsuleTests: XCTestCase {
         XCTAssertEqual(snap.lowestRemainingPercent, 64)
     }
 
+    func testAntigravityWeeklyExhaustedOverridesFiveHour100Percent() {
+        let json = """
+        {
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.0023, "reset_time": "2026-12-17T03:59:04Z"},
+                    {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.9987, "reset_time": "2026-12-15T06:34:06Z"}
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.0, "reset_time": "2026-12-21T03:48:27Z"},
+                    {"id": "3p-5h", "window": "5h", "disabled": true, "remaining_fraction": 0.242}
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+        let snap = QuotaParsers.parseAntigravityJSON(json)
+        XCTAssertTrue(snap.ok)
+        XCTAssertEqual(snap.pools.count, 2)
+        // Gemini: weekly=0% must override 5h=100%
+        XCTAssertEqual(snap.pools[0].name, "Gemini")
+        XCTAssertEqual(snap.pools[0].remainingPercent, 0)
+        XCTAssertEqual(snap.pools[0].status, "critical")
+        XCTAssertEqual(snap.pools[0].resetAtIso, "2026-12-17T03:59:04Z")
+        // Claude: weekly=0% + 5h disabled must show 0%
+        XCTAssertEqual(snap.pools[1].name, "Claude")
+        XCTAssertEqual(snap.pools[1].remainingPercent, 0)
+        XCTAssertEqual(snap.pools[1].status, "critical")
+        XCTAssertEqual(snap.pools[1].resetAtIso, "2026-12-21T03:48:27Z")
+    }
+
     func testCodexParserConvertsUsedToRemaining() {
         let json = """
         {
@@ -269,5 +310,48 @@ final class QuotaCapsuleTests: XCTestCase {
         let statusResp = server.handleLine(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_capsule_status","arguments":{}}}"#)
         XCTAssertNotNil(statusResp)
         XCTAssertTrue(statusResp!.contains("macos"))
+    }
+
+    func testMacAutoUpdaterVersionComparisonAndSecurity() {
+        XCTAssertTrue(MacAutoUpdater.isNewerVersion(remote: "v3.2.2", current: "3.2.1"))
+        XCTAssertTrue(MacAutoUpdater.isNewerVersion(remote: "3.10.0", current: "3.2.9"))
+        XCTAssertFalse(MacAutoUpdater.isNewerVersion(remote: "v3.2.1", current: "3.2.1"))
+        XCTAssertFalse(MacAutoUpdater.isNewerVersion(remote: "3.1.9", current: "3.2.1"))
+
+        let trusted = URL(string: "https://github.com/imgold2023-dot/quota-capsule/releases/download/v3.2.2/QuotaCapsule-macOS-arm64.zip")!
+        let trustedCdn = URL(string: "https://objects.githubusercontent.com/github-production-release-asset-2e65be/abc")!
+        let badHttp = URL(string: "http://github.com/imgold2023-dot/quota-capsule/releases/download/v3.2.2/QuotaCapsule-macOS-arm64.zip")!
+        let badRepo = URL(string: "https://github.com/evil/fake-repo/releases/download/v9.9.9/QuotaCapsule-macOS-arm64.zip")!
+        let badHost = URL(string: "https://evil.com/imgold2023-dot/quota-capsule/releases/download/v9.9.9/QuotaCapsule-macOS-arm64.zip")!
+
+        XCTAssertTrue(MacAutoUpdater.isTrustedDownloadURL(trusted))
+        XCTAssertTrue(MacAutoUpdater.isTrustedDownloadURL(trustedCdn))
+        XCTAssertFalse(MacAutoUpdater.isTrustedDownloadURL(badHttp))
+        XCTAssertFalse(MacAutoUpdater.isTrustedDownloadURL(badRepo))
+        XCTAssertFalse(MacAutoUpdater.isTrustedDownloadURL(badHost))
+    }
+
+    func testMacAutoUpdaterReleaseParsingAndSha256() {
+        let payload = """
+        {
+          "tag_name": "v3.2.2",
+          "assets": [
+            {"name": "QuotaCapsule.exe", "browser_download_url": "https://github.com/imgold2023-dot/quota-capsule/releases/download/v3.2.2/QuotaCapsule.exe"},
+            {"name": "QuotaCapsule-macOS-arm64.zip", "browser_download_url": "https://github.com/imgold2023-dot/quota-capsule/releases/download/v3.2.2/QuotaCapsule-macOS-arm64.zip"},
+            {"name": "QuotaCapsule-macOS-arm64.zip.sha256", "browser_download_url": "https://github.com/imgold2023-dot/quota-capsule/releases/download/v3.2.2/QuotaCapsule-macOS-arm64.zip.sha256"}
+          ]
+        }
+        """.data(using: .utf8)!
+        let info = MacAutoUpdater.parseLatestReleaseJSON(payload)
+        XCTAssertNotNil(info)
+        XCTAssertEqual(info?.version, "3.2.2")
+
+        let sample = Data("quota-capsule-macos-binary".utf8)
+        let digest = MacAutoUpdater.sha256Hex(of: sample)
+        XCTAssertEqual(digest.count, 64)
+        XCTAssertEqual(MacAutoUpdater.parseSha256Text("\(digest)  QuotaCapsule-macOS-arm64.zip\n"), digest)
+        XCTAssertNil(MacAutoUpdater.parseSha256Text("not-a-valid-sha256"))
+        XCTAssertNotNil(MacAutoUpdater.currentAppBundleURL(executablePath: "/Applications/QuotaCapsule.app"))
+        XCTAssertNil(MacAutoUpdater.currentAppBundleURL(executablePath: "/tmp/build/QuotaCapsule"))
     }
 }

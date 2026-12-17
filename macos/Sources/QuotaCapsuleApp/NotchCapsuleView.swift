@@ -290,11 +290,13 @@ public struct ExpandedNotchCardView: View {
     public let activeStyle: MacVisualStyle
     public let snapshot: QuotaSnapshot
     public let burnMinutesByPool: [String: Int]
+    public let updateStatusText: String?
     public let isChinese: Bool
     public var onSelectClient: ((HostClient) -> Void)?
     public var onSelectStyle: ((MacVisualStyle) -> Void)?
     public var onRefresh: (() -> Void)?
     public var onToggleFloating: (() -> Void)?
+    public var onCheckUpdate: (() -> Void)?
     public var onQuit: (() -> Void)?
 
     public init(
@@ -302,22 +304,26 @@ public struct ExpandedNotchCardView: View {
         activeStyle: MacVisualStyle,
         snapshot: QuotaSnapshot,
         burnMinutesByPool: [String: Int] = [:],
+        updateStatusText: String? = nil,
         isChinese: Bool = I18n.isChinese,
         onSelectClient: ((HostClient) -> Void)? = nil,
         onSelectStyle: ((MacVisualStyle) -> Void)? = nil,
         onRefresh: (() -> Void)? = nil,
-        onToggleFloating: (() -> Void)? = nil,
+        onToggleFloating: (( ) -> Void)? = nil,
+        onCheckUpdate: (() -> Void)? = nil,
         onQuit: (() -> Void)? = nil
     ) {
         self.activeClient = activeClient
         self.activeStyle = activeStyle
         self.snapshot = snapshot
         self.burnMinutesByPool = burnMinutesByPool
+        self.updateStatusText = updateStatusText
         self.isChinese = isChinese
         self.onSelectClient = onSelectClient
         self.onSelectStyle = onSelectStyle
         self.onRefresh = onRefresh
         self.onToggleFloating = onToggleFloating
+        self.onCheckUpdate = onCheckUpdate
         self.onQuit = onQuit
     }
 
@@ -428,9 +434,19 @@ public struct ExpandedNotchCardView: View {
                 Spacer()
 
                 Button(action: { onToggleFloating?() }) {
-                    Label(isChinese ? "显隐灵动岛" : "Toggle Notch", systemImage: "macwindow.on.rectangle")
+                    Label(isChinese ? "显隐灵动岛" : "Notch", systemImage: "macwindow.on.rectangle")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundColor(Color.white.opacity(0.75))
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button(action: { onCheckUpdate?() }) {
+                    Label(updateStatusText ?? (isChinese ? "更新" : "Update"), systemImage: "arrow.down.circle")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
+                        .foregroundColor(updateStatusText != nil ? Color(red: 0.220, green: 0.741, blue: 0.973) : Color.white.opacity(0.75))
                 }
                 .buttonStyle(.plain)
 

@@ -10,7 +10,60 @@ public enum QuotaParsers {
 
         var pools: [QuotaPool] = []
 
-        if let buckets = obj["buckets"] as? [[String: Any]] {
+        // 优先解析官方 agy usage --json 真实嵌套结构: command.data.groups[*].buckets
+        if let command = obj["command"] as? [String: Any],
+           let dataObj = command["data"] as? [String: Any],
+           let groups = dataObj["groups"] as? [[String: Any]] {
+            for group in groups {
+                guard let buckets = group["buckets"] as? [[String: Any]], !buckets.isEmpty else { continue }
+                let groupName = (group["name"] as? String) ?? "Model"
+                let shortName = shortenAntigravityName(groupName)
+
+                var fiveHour: [String: Any]? = nil
+                var weekly: [String: Any]? = nil
+                for b in buckets {
+                    let win = ((b["window"] as? String) ?? "").lowercased()
+                    if win == "5h" { fiveHour = b }
+                    else if win == "weekly" { weekly = b }
+                }
+
+                let fiveHourDisabled = (fiveHour?["disabled"] as? Bool) ?? false
+                let fiveHourPct = fiveHour.map { extractPercent(from: $0) } ?? 100
+                let weeklyPct = weekly.map { extractPercent(from: $0) } ?? 100
+
+                // 木桶短板原则：周池耗尽、5h 被禁用或周池剩余低于 5h 时，以周池为主提示与主重置倒计时
+                let weeklyIsBottleneck = (weekly != nil) && (fiveHour == nil || fiveHourDisabled || weeklyPct <= 0 || weeklyPct < fiveHourPct)
+
+                let primary: [String: Any]
+                let primaryPct: Int
+                var secondaryNote: String? = nil
+
+                if weeklyIsBottleneck, let w = weekly {
+                    primary = w
+                    primaryPct = weeklyPct
+                    secondaryNote = I18n.t("周限", "Wk")
+                } else {
+                    primary = fiveHour ?? weekly ?? buckets[0]
+                    primaryPct = extractPercent(from: primary)
+                    if fiveHour != nil, weekly != nil, weeklyPct < 100 {
+                        secondaryNote = "/\(weeklyPct)%"
+                    }
+                }
+
+                let reset = (primary["reset_time"] as? String) ?? (primary["resetTime"] as? String) ?? (primary["resetsAt"] as? String)
+                let id = (primary["id"] as? String) ?? shortName.lowercased()
+                pools.append(QuotaPool(
+                    id: id,
+                    name: shortName,
+                    remainingPercent: primaryPct,
+                    status: QuotaPool.statusFor(percent: primaryPct),
+                    secondaryNote: secondaryNote,
+                    resetAtIso: reset
+                ))
+            }
+        }
+
+        if pools.isEmpty, let buckets = obj["buckets"] as? [[String: Any]] {
             for b in buckets {
                 let model = (b["modelId"] as? String) ?? (b["name"] as? String) ?? "Model"
                 let pct = extractPercent(from: b)
@@ -191,6 +244,9 @@ public enum QuotaParsers {
     }
 
     private static func extractPercent(from dict: [String: Any]) -> Int {
+        if let frac = dict["remaining_fraction"] as? Double {
+            return max(0, min(100, Int(round(frac * 100.0))))
+        }
         if let frac = dict["remainingFraction"] as? Double {
             return max(0, min(100, Int(round(frac * 100.0))))
         }

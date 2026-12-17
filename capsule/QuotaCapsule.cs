@@ -116,6 +116,9 @@ namespace AntigravityQuotaCapsule
 
         [DataMember(Name = "secondaryResetAtIso")]
         public string SecondaryResetAtIso { get; set; }
+
+        [DataMember(Name = "secondaryLabel")]
+        public string SecondaryLabel { get; set; }
     }
 
     [DataContract]
@@ -152,6 +155,9 @@ namespace AntigravityQuotaCapsule
 
         [DataMember(Name = "reset_time")]
         public string ResetTime { get; set; }
+
+        [DataMember(Name = "disabled")]
+        public bool Disabled { get; set; }
     }
 
     [DataContract]
@@ -1599,25 +1605,53 @@ namespace AntigravityQuotaCapsule
                         }
                     }
 
-                    AgyUsageBucket primary = fiveHour ?? weekly ?? group.Buckets[0];
-                    int primaryPct = ClampPercent(primary.RemainingFraction);
+                    bool hasFiveHour = fiveHour != null;
+                    bool hasWeekly = weekly != null;
+                    int fiveHourPct = hasFiveHour ? ClampPercent(fiveHour.RemainingFraction) : 100;
+                    int weeklyPct = hasWeekly ? ClampPercent(weekly.RemainingFraction) : 100;
 
+                    // 木桶短板原则：5h 与周池为 AND 约束，只要周池已耗尽、5h 被禁用或周池剩余低于 5h，
+                    // 真实可用上限由周池决定，必须以周池作为主显示与主重置倒计时，避免 5h=100% 误导用户
+                    bool weeklyIsBottleneck = hasWeekly && (!hasFiveHour || fiveHour.Disabled || weeklyPct <= 0 || weeklyPct < fiveHourPct);
+
+                    AgyUsageBucket primary;
+                    int primaryPct;
                     string secondaryNote = null;
-                    if (fiveHour != null && weekly != null)
+                    string secondaryLabel = null;
+                    string secondaryResetAtIso = null;
+
+                    if (weeklyIsBottleneck)
                     {
-                        int weeklyPct = ClampPercent(weekly.RemainingFraction);
-                        if (weeklyPct < 100)
+                        primary = weekly;
+                        primaryPct = weeklyPct;
+                        secondaryNote = I18n.T("周限", "Wk");
+                        if (hasFiveHour && !fiveHour.Disabled)
                         {
-                            secondaryNote = "/" + weeklyPct + "%";
+                            secondaryLabel = I18n.T("5h 池剩余 " + fiveHourPct + "%", "5h pool " + fiveHourPct + "%");
+                            secondaryResetAtIso = fiveHour.ResetTime;
+                        }
+                        else if (hasFiveHour && fiveHour.Disabled)
+                        {
+                            secondaryLabel = I18n.T("周额度已耗尽 · 5h 窗口暂不适用", "Weekly limit reached · 5h paused");
+                        }
+                    }
+                    else
+                    {
+                        primary = fiveHour ?? weekly ?? group.Buckets[0];
+                        primaryPct = ClampPercent(primary.RemainingFraction);
+                        if (hasFiveHour && hasWeekly)
+                        {
+                            if (weeklyPct < 100)
+                            {
+                                secondaryNote = "/" + weeklyPct + "%";
+                            }
+                            secondaryResetAtIso = weekly.ResetTime;
                         }
                     }
 
                     int effectiveMin = primaryPct;
-                    if (weekly != null)
-                    {
-                        int wp = ClampPercent(weekly.RemainingFraction);
-                        if (wp < effectiveMin) effectiveMin = wp;
-                    }
+                    if (hasWeekly && weeklyPct < effectiveMin) effectiveMin = weeklyPct;
+                    if (hasFiveHour && !fiveHour.Disabled && fiveHourPct < effectiveMin) effectiveMin = fiveHourPct;
 
                     string status = effectiveMin >= 50 ? "healthy" : (effectiveMin >= 20 ? "warning" : "critical");
                     string shortName = ShortenGroupName(group.Name);
@@ -1629,9 +1663,10 @@ namespace AntigravityQuotaCapsule
                         Subtitle = group.Description,
                         RemainingPercent = primaryPct,
                         SecondaryNote = secondaryNote,
+                        SecondaryLabel = secondaryLabel,
                         Status = status,
                         ResetAtIso = primary.ResetTime,
-                        SecondaryResetAtIso = (weekly != null && weekly != primary) ? weekly.ResetTime : null
+                        SecondaryResetAtIso = secondaryResetAtIso
                     });
                 }
 
@@ -1813,9 +1848,10 @@ namespace AntigravityQuotaCapsule
             {
                 string name = entry.LimitName.Trim();
                 if (name.IndexOf("Spark", StringComparison.OrdinalIgnoreCase) >= 0) return "Spark";
+                if (string.Equals(name, "Codex", StringComparison.OrdinalIgnoreCase)) return "GPT";
                 if (name.Length <= 12) return name;
             }
-            return "Codex";
+            return "GPT";
         }
 
         private static QuotaPool BuildPool(string id, string prefix, CodexLiveWindow limit, long nowUnix)
@@ -4780,20 +4816,30 @@ namespace AntigravityQuotaCapsule
                 mainGrid.Children.Add(resetBadge);
                 itemStack.Children.Add(mainGrid);
 
-                // 次级窗口（例如 Antigravity 周额度池与周重置倒计时）
-                if (!string.IsNullOrWhiteSpace(pool.SecondaryNote) || !string.IsNullOrWhiteSpace(pool.SecondaryResetAtIso))
+                // 次级窗口（周池或 5h 窗口补充信息与重置倒计时）
+                if (!string.IsNullOrWhiteSpace(pool.SecondaryLabel) || !string.IsNullOrWhiteSpace(pool.SecondaryNote) || !string.IsNullOrWhiteSpace(pool.SecondaryResetAtIso))
                 {
-                    string secPctStr = !string.IsNullOrWhiteSpace(pool.SecondaryNote)
-                        ? pool.SecondaryNote.TrimStart('/')
-                        : "";
                     string secReset = !string.IsNullOrWhiteSpace(pool.SecondaryResetAtIso)
                         ? FormatResetCountdown(pool.SecondaryResetAtIso, 0)
                         : "";
-                    string secLine = !string.IsNullOrEmpty(secPctStr) && !string.IsNullOrEmpty(secReset)
-                        ? (I18n.T("周池剩余 ", "Weekly ") + secPctStr + " · " + secReset)
-                        : (!string.IsNullOrEmpty(secReset)
-                            ? (I18n.T("周池 · ", "Weekly · ") + secReset)
-                            : (I18n.T("周期 ", "Window ") + secPctStr));
+                    string secLine;
+                    if (!string.IsNullOrWhiteSpace(pool.SecondaryLabel))
+                    {
+                        secLine = !string.IsNullOrEmpty(secReset)
+                            ? (pool.SecondaryLabel + " · " + secReset)
+                            : pool.SecondaryLabel;
+                    }
+                    else
+                    {
+                        string secPctStr = !string.IsNullOrWhiteSpace(pool.SecondaryNote)
+                            ? pool.SecondaryNote.TrimStart('/')
+                            : "";
+                        secLine = !string.IsNullOrEmpty(secPctStr) && !string.IsNullOrEmpty(secReset)
+                            ? (I18n.T("周池剩余 ", "Weekly ") + secPctStr + " · " + secReset)
+                            : (!string.IsNullOrEmpty(secReset)
+                                ? (I18n.T("周池 · ", "Weekly · ") + secReset)
+                                : (I18n.T("周期 ", "Window ") + secPctStr));
+                    }
 
                     itemStack.Children.Add(new TextBlock
                     {
@@ -5724,7 +5770,8 @@ namespace AntigravityQuotaCapsule
             if (string.IsNullOrWhiteSpace(poolName)) return "●";
             if (poolName.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0) return "✦";
             if (poolName.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0) return "◎";
-            if (poolName.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0) return "◈";
+            if (poolName.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                poolName.IndexOf("GPT", StringComparison.OrdinalIgnoreCase) >= 0) return "◈";
             if (poolName.IndexOf("Spark", StringComparison.OrdinalIgnoreCase) >= 0) return "✦";
             return "●";
         }
@@ -6166,7 +6213,8 @@ namespace AntigravityQuotaCapsule
                         ? Color.FromRgb(234, 134, 94)
                         : Color.FromRgb(217, 119, 87));
                 }
-                if (poolName.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (poolName.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    poolName.IndexOf("GPT", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return new SolidColorBrush(_isDarkTheme
                         ? Color.FromRgb(232, 236, 242)
@@ -6238,7 +6286,9 @@ namespace AntigravityQuotaCapsule
                 return canvas;
             }
 
-            if (!string.IsNullOrWhiteSpace(poolName) && poolName.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (!string.IsNullOrWhiteSpace(poolName) &&
+                (poolName.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 poolName.IndexOf("GPT", StringComparison.OrdinalIgnoreCase) >= 0))
             {
                 // Codex 极简圆角菱形徽标
                 var geom = Geometry.Parse("M 5.5,0.8 L 10.2,5.5 L 5.5,10.2 L 0.8,5.5 Z");
@@ -6815,7 +6865,8 @@ namespace AntigravityQuotaCapsule
                 string shortTag;
                 if (poolName.IndexOf("gemini", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "GEM";
                 else if (poolName.IndexOf("claude", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CLD";
-                else if (poolName.IndexOf("codex", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CDX";
+                else if (poolName.IndexOf("gpt", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         poolName.IndexOf("codex", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "GPT";
                 else if (poolName.IndexOf("copilot", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CPL";
                 else if (poolName.IndexOf("chat", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "CHT";
                 else if (poolName.IndexOf("inline", StringComparison.OrdinalIgnoreCase) >= 0) shortTag = "INL";
