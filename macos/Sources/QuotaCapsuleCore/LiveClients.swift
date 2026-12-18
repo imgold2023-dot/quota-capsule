@@ -297,7 +297,7 @@ public final class LiveQuotaService {
     }
 
     private func fetchAntigravity() -> QuotaSnapshot {
-        guard let output = runCommand(executable: "/usr/bin/env", args: ["agy", "usage", "--json"], timeout: 6.0) else {
+        guard let output = runCommand(executable: "/usr/bin/env", args: ["AGY_CLI_DISABLE_AUTO_UPDATE=true", "agy", "usage", "--json"], timeout: 6.0) else {
             return QuotaSnapshot(client: .antigravity, ok: false, error: "agy CLI not installed")
         }
         return QuotaParsers.parseAntigravityJSON(output)

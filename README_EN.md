@@ -170,6 +170,7 @@ quota-capsule/
 └── uninstall.ps1 / 一键卸载.bat     # Clean uninstaller
 ```
 
-## 许可证 / License
+## License & Copyright
 
-[MIT](LICENSE)
+Copyright (c) 2026 **imgold2023-dot**. Licensed under the [MIT License](LICENSE).
+You may use, modify, and distribute this software freely provided the original copyright notice and [LICENSE](LICENSE) are preserved.

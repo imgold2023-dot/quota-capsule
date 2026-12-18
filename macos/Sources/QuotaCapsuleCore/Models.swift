@@ -1,4 +1,7 @@
 import CoreGraphics
+// Copyright (c) 2026 imgold2023-dot
+// SPDX-License-Identifier: MIT
+
 import Foundation
 
 public enum AppInfo {

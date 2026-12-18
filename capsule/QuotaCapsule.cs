@@ -1,3 +1,6 @@
+// Copyright (c) 2026 imgold2023-dot
+// SPDX-License-Identifier: MIT
+
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1501,6 +1504,8 @@ namespace AntigravityQuotaCapsule
                     StandardOutputEncoding = Encoding.UTF8,
                     StandardErrorEncoding = Encoding.UTF8
                 };
+                // 规避 agy.exe 后台 --bg-updater 每 15 分钟派发无 CREATE_NO_WINDOW 的 --version 孙进程导致黑框闪现（google-antigravity/antigravity-cli#1866）
+                psi.EnvironmentVariables["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
 
                 proc = Process.Start(psi);
                 if (proc == null)

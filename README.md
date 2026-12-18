@@ -169,6 +169,7 @@ quota-capsule/
 └── 一键卸载.bat / uninstall.ps1     # 一键干净卸载
 ```
 
-## 许可证 / License
+## 许可证与版权声明 / License & Copyright
 
-[MIT](LICENSE)
+Copyright (c) 2026 **imgold2023-dot**. Licensed under the [MIT License](LICENSE).
+使用、修改或二次分发本项目源码及产物时，请保留原作者版权声明与 [LICENSE](LICENSE) 协议文本。
