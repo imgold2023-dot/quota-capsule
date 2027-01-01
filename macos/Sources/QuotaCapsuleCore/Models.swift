@@ -216,6 +216,32 @@ public struct SubscriptionExpiryInfo: Equatable {
     public var showCapsuleBadge: Bool
     public var detailText: String
     public var badgeText: String
+
+    public init(
+        client: HostClient,
+        hasExpiry: Bool,
+        daysRemaining: Int,
+        targetDateString: String,
+        isManual: Bool,
+        monthlyAutoRoll: Bool,
+        planName: String? = nil,
+        severity: String = "none",
+        showCapsuleBadge: Bool = false,
+        detailText: String = "",
+        badgeText: String = ""
+    ) {
+        self.client = client
+        self.hasExpiry = hasExpiry
+        self.daysRemaining = daysRemaining
+        self.targetDateString = targetDateString
+        self.isManual = isManual
+        self.monthlyAutoRoll = monthlyAutoRoll
+        self.planName = planName
+        self.severity = severity
+        self.showCapsuleBadge = showCapsuleBadge
+        self.detailText = detailText
+        self.badgeText = badgeText
+    }
 }
 
 public enum SubscriptionExpiryFormatter {
