@@ -53,7 +53,15 @@ enum CodexQuotaClient {
                 """
             try writer.write(contentsOf: Data((query + "\n").utf8))
             let result = try readResult(id: 2, from: reader, buffer: &buffer, deadline: deadline)
-            return QuotaParsers.parseCodexResult(result)
+            var snap = QuotaParsers.parseCodexResult(result)
+            let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+            let authPath = "\(home)/.codex/auth.json"
+            if let rawAuth = try? String(contentsOfFile: authPath, encoding: .utf8) {
+                let sub = QuotaParsers.parseCodexAuthSubscription(rawAuthJSON: rawAuth)
+                if let until = sub.expiresAtIso { snap.subscriptionExpiresAtIso = until }
+                if let plan = sub.plan { snap.subscriptionPlan = plan }
+            }
+            return snap
         } catch QueryError.timeout {
             return failure(I18n.t("Codex 额度同步超时", "Codex quota sync timed out"))
         } catch QueryError.signedOut {

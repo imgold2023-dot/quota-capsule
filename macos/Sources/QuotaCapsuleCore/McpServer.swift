@@ -155,14 +155,16 @@ public final class McpStdioServer {
             "version": AppInfo.version,
             "queriedAt": ISO8601DateFormatter().string(from: Date())
         ]
+        let prefs = MacCapsulePrefs.load()
         for client in targets {
             let snap = fetcherOverride?(client) ?? service.fetch(client: client)
-            root[client.rawValue] = serializeSnapshot(snap)
+            let subInfo = SubscriptionExpiryFormatter.evaluate(client: client, snapshot: snap, prefs: prefs)
+            root[client.rawValue] = serializeSnapshot(snap, subscription: subInfo)
         }
         return encodeJSON(root)
     }
 
-    private func serializeSnapshot(_ snap: QuotaSnapshot) -> [String: Any] {
+    private func serializeSnapshot(_ snap: QuotaSnapshot, subscription: SubscriptionExpiryInfo) -> [String: Any] {
         var obj: [String: Any] = ["ok": snap.ok]
         if let err = snap.error { obj["error"] = err }
         obj["pools"] = snap.pools.map { p -> [String: Any] in
@@ -174,6 +176,18 @@ public final class McpStdioServer {
             if let note = p.secondaryNote { d["secondaryNote"] = note }
             if let reset = p.resetAtIso { d["resetAt"] = reset }
             return d
+        }
+        if subscription.hasExpiry {
+            var subObj: [String: Any] = [
+                "daysRemaining": subscription.daysRemaining,
+                "status": subscription.severity,
+                "source": subscription.isManual ? "manual" : "auto",
+                "monthlyAutoRoll": subscription.monthlyAutoRoll
+            ]
+            if let plan = subscription.planName, !plan.isEmpty {
+                subObj["plan"] = plan
+            }
+            obj["subscription"] = subObj
         }
         return obj
     }

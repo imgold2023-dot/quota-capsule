@@ -175,6 +175,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Ob
         return snapshots[prefs.activeClient] ?? QuotaSnapshot(client: prefs.activeClient, ok: false, error: I18n.t("同步中...", "Syncing..."))
     }
 
+    func currentSubscriptionInfo() -> SubscriptionExpiryInfo {
+        return SubscriptionExpiryFormatter.evaluate(
+            client: prefs.activeClient,
+            snapshot: snapshots[prefs.activeClient],
+            prefs: prefs
+        )
+    }
+
+    func saveManualSubscription(dateString: String, monthlyAutoRoll: Bool) {
+        SubscriptionExpiryFormatter.setManualEntry(
+            prefs: &prefs,
+            client: prefs.activeClient,
+            expiryDate: dateString,
+            monthlyAutoRoll: monthlyAutoRoll
+        )
+        prefs.save()
+        objectWillChange.send()
+    }
+
+    func clearManualSubscription() {
+        SubscriptionExpiryFormatter.removeManualEntry(prefs: &prefs, client: prefs.activeClient)
+        prefs.save()
+        objectWillChange.send()
+    }
+
     func refreshAllClients() {
         let svc = self.service
         DispatchQueue.global(qos: .utility).async {
@@ -258,7 +283,13 @@ struct FloatingNotchRootView: View {
         let snap = controller.currentSnapshot()
         let firstReset = snap.pools.compactMap { $0.resetAtIso }.first
         let cd = ResetTimeFormatter.formatCountdown(iso: firstReset)
-        CompactNotchCapsuleView(style: controller.prefs.visualStyle, snapshot: snap, countdownText: cd)
+        let subInfo = controller.currentSubscriptionInfo()
+        CompactNotchCapsuleView(
+            style: controller.prefs.visualStyle,
+            snapshot: snap,
+            countdownText: cd,
+            expiryWarning: subInfo
+        )
             .fixedSize()
             .padding(1)
     }
@@ -273,11 +304,15 @@ struct PopoverRootView: View {
             activeStyle: controller.prefs.visualStyle,
             snapshot: controller.currentSnapshot(),
             burnMinutesByPool: controller.burnMinutes,
+            subscriptionInfo: controller.currentSubscriptionInfo(),
+            manualSubscription: SubscriptionExpiryFormatter.getManualEntry(prefs: controller.prefs, client: controller.prefs.activeClient),
             updateStatusText: controller.updateStatusText,
             isChinese: I18n.isChinese,
             onSelectClient: { controller.selectClient($0) },
             onSelectStyle: { controller.selectStyle($0) },
             onToggleLanguage: { controller.toggleLanguage() },
+            onSaveManualSubscription: { dateStr, roll in controller.saveManualSubscription(dateString: dateStr, monthlyAutoRoll: roll) },
+            onClearManualSubscription: { controller.clearManualSubscription() },
             onRefresh: { controller.refreshAllClients() },
             onToggleFloating: { controller.toggleFloatingNotch() },
             onCheckUpdate: { controller.checkForUpdates() },
@@ -353,6 +388,19 @@ enum CloudPreviewRenderer {
                         activeStyle: .dynamicNotch,
                         snapshot: demoSnap,
                         burnMinutesByPool: ["claude": 48],
+                        subscriptionInfo: SubscriptionExpiryInfo(
+                            client: .antigravity,
+                            hasExpiry: true,
+                            daysRemaining: 6,
+                            targetDateString: "2027-01-06",
+                            isManual: true,
+                            monthlyAutoRoll: true,
+                            planName: "Pro",
+                            severity: "normal",
+                            showCapsuleBadge: false,
+                            detailText: "剩 6 天到期",
+                            badgeText: ""
+                        ),
                         isChinese: true
                     )
                 }

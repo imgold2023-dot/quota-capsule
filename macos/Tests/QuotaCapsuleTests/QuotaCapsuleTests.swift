@@ -366,4 +366,75 @@ final class QuotaCapsuleTests: XCTestCase {
         I18n.applyPreference("auto")
         XCTAssertNil(I18n.languageOverride)
     }
+
+    func testCodexAuthJWTSubscriptionParsing() {
+        let claimJson = #"{"https://api.openai.com/auth":{"chatgpt_plan_type":"pro","chatgpt_subscription_active_until":"2027-01-06T13:38:56+00:00"}}"#
+        let b64 = Data(claimJson.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let fakeJwt = "eyJhbGciOiJSUzI1NiJ9.\(b64).sig"
+        let rawAuth = #"{"tokens":{"id_token":"\#(fakeJwt)"}}"#
+
+        let parsed = QuotaParsers.parseCodexAuthSubscription(rawAuthJSON: rawAuth)
+        XCTAssertEqual(parsed.plan, "Pro")
+        XCTAssertEqual(parsed.expiresAtIso, "2027-01-06T13:38:56+00:00")
+    }
+
+    func testCopilotPaidVsFreeSubscriptionDetection() {
+        let paidJson = """
+        {
+          "access_type_sku": "plus_monthly_subscriber_quota",
+          "copilot_plan": "individual",
+          "can_upgrade_plan": false,
+          "quota_reset_date_utc": "2027-01-15T00:00:00Z",
+          "quota_snapshots": {
+            "premium_interactions": {"entitlement": 300, "percent_remaining": 80.0, "unlimited": false}
+          }
+        }
+        """
+        let paidSnap = QuotaParsers.parseCopilotJSON(paidJson)
+        XCTAssertEqual(paidSnap.subscriptionPlan, "Pro")
+        XCTAssertEqual(paidSnap.subscriptionExpiresAtIso, "2027-01-15T00:00:00Z")
+
+        let freeJson = """
+        {
+          "access_type_sku": "free_limited_copilot",
+          "copilot_plan": "individual",
+          "can_upgrade_plan": true,
+          "quota_reset_date_utc": "2027-01-01T00:00:00Z",
+          "limited_user_quotas": {"chat": 40, "completions": 1500},
+          "monthly_quotas": {"chat": 50, "completions": 2000}
+        }
+        """
+        let freeSnap = QuotaParsers.parseCopilotJSON(freeJson)
+        XCTAssertEqual(freeSnap.subscriptionPlan, "Free")
+        XCTAssertNil(freeSnap.subscriptionExpiresAtIso)
+    }
+
+    func testSubscriptionExpiryRemainingDaysMonthlyRollAndBadgeThreshold() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let today = SubscriptionExpiryFormatter.parseCalendarDate("2026-03-01", calendar: cal)!
+        let jan31 = SubscriptionExpiryFormatter.parseCalendarDate("2026-01-31", calendar: cal)!
+        let rolled = SubscriptionExpiryFormatter.rollForwardMonthly(anchorDate: jan31, today: today, calendar: cal)
+        XCTAssertEqual(SubscriptionExpiryFormatter.formatCalendarDate(rolled, calendar: cal), "2026-03-31")
+
+        var prefs = MacCapsulePrefs()
+        SubscriptionExpiryFormatter.setManualEntry(prefs: &prefs, client: .antigravity, expiryDate: "2026-03-03", monthlyAutoRoll: true)
+        let warnInfo = SubscriptionExpiryFormatter.evaluate(client: .antigravity, snapshot: nil, prefs: prefs, now: today, isChinese: true, calendar: cal)
+        XCTAssertTrue(warnInfo.hasExpiry)
+        XCTAssertEqual(warnInfo.daysRemaining, 2)
+        XCTAssertEqual(warnInfo.severity, "warning")
+        XCTAssertTrue(warnInfo.showCapsuleBadge)
+        XCTAssertEqual(warnInfo.detailText, "剩 2 天到期")
+        XCTAssertEqual(warnInfo.badgeText, "剩2天")
+
+        let enNormalSnap = QuotaSnapshot(client: .codex, ok: true, pools: [], subscriptionExpiresAtIso: "2026-03-08T00:00:00Z", subscriptionPlan: "Pro")
+        let enInfo = SubscriptionExpiryFormatter.evaluate(client: .codex, snapshot: enNormalSnap, prefs: MacCapsulePrefs(), now: today, isChinese: false, calendar: cal)
+        XCTAssertEqual(enInfo.daysRemaining, 7)
+        XCTAssertFalse(enInfo.showCapsuleBadge)
+        XCTAssertEqual(enInfo.detailText, "Expires in 7d")
+    }
 }

@@ -213,7 +213,84 @@ public enum QuotaParsers {
         if pools.isEmpty {
             return QuotaSnapshot(client: .copilot, ok: false, error: "Copilot quota unavailable")
         }
-        return QuotaSnapshot(client: .copilot, ok: true, pools: pools)
+
+        let sku = (obj["access_type_sku"] as? String) ?? ""
+        let copPlan = (obj["copilot_plan"] as? String) ?? ""
+        let isFreeSku = sku.lowercased().contains("free")
+        let hasExplicitNoUpgrade = (obj["can_upgrade_plan"] as? Bool) == false
+        let hasPaidPrem = !pools.isEmpty && pools[0].id == "premium"
+        let isPaidCopilot = !isFreeSku && (
+            sku.lowercased().contains("subscriber") ||
+            sku.lowercased().contains("business") ||
+            sku.lowercased().contains("enterprise") ||
+            copPlan.lowercased() == "business" ||
+            copPlan.lowercased() == "enterprise" ||
+            hasExplicitNoUpgrade ||
+            (sku.isEmpty && hasPaidPrem)
+        )
+        let planLabel: String? = isFreeSku
+            ? "Free"
+            : (!copPlan.isEmpty ? normalizePlanLabel(copPlan) : (isPaidCopilot ? "Pro" : nil))
+
+        return QuotaSnapshot(
+            client: .copilot,
+            ok: true,
+            pools: pools,
+            subscriptionExpiresAtIso: isPaidCopilot ? resetIso : nil,
+            subscriptionPlan: planLabel
+        )
+    }
+
+    /// 从本地 ~/.codex/auth.json 的 JWT id_token / access_token 离线解析订阅到期日与套餐等级
+    public static func parseCodexAuthSubscription(rawAuthJSON: String) -> (expiresAtIso: String?, plan: String?) {
+        guard let data = rawAuthJSON.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, nil)
+        }
+        let tokens = (obj["tokens"] as? [String: Any]) ?? obj
+        var foundPlan: String? = nil
+        var foundUntil: String? = nil
+
+        for key in ["id_token", "access_token"] {
+            guard let jwt = tokens[key] as? String,
+                  let payloadData = decodeJWTPayload(jwt),
+                  let payload = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
+                  let authClaim = payload["https://api.openai.com/auth"] as? [String: Any] else {
+                continue
+            }
+            if foundPlan == nil, let rawPlan = authClaim["chatgpt_plan_type"] as? String, !rawPlan.isEmpty {
+                foundPlan = normalizePlanLabel(rawPlan)
+            }
+            if foundUntil == nil, let rawUntil = authClaim["chatgpt_subscription_active_until"] as? String, !rawUntil.isEmpty {
+                foundUntil = rawUntil.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if foundUntil != nil { break }
+        }
+        return (foundUntil, foundPlan)
+    }
+
+    public static func normalizePlanLabel(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        let lower = trimmed.lowercased()
+        if lower == "pro" || lower == "individual" { return "Pro" }
+        if lower == "plus" { return "Plus" }
+        if lower == "team" { return "Team" }
+        if lower == "enterprise" { return "Enterprise" }
+        if lower == "business" { return "Business" }
+        if lower.contains("max") { return "Max" }
+        if lower.contains("free") { return "Free" }
+        return trimmed.prefix(1).uppercased() + trimmed.dropFirst()
+    }
+
+    private static func decodeJWTPayload(_ jwt: String) -> Data? {
+        let parts = jwt.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var b64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let mod = b64.count % 4
+        if mod == 2 { b64 += "==" }
+        else if mod == 3 { b64 += "=" }
+        else if mod == 1 { return nil }
+        return Data(base64Encoded: b64)
     }
 
     /// 解析 Claude Code OAuth usage JSON
@@ -342,7 +419,11 @@ public final class LiveQuotaService {
         guard let body = syncHTTP(req) else {
             return QuotaSnapshot(client: .claudecode, ok: false, error: "Claude usage API failed")
         }
-        return QuotaParsers.parseClaudeCodeJSON(body)
+        var snap = QuotaParsers.parseClaudeCodeJSON(body)
+        if let rawPlan = oauth["subscriptionType"] as? String {
+            snap.subscriptionPlan = QuotaParsers.normalizePlanLabel(rawPlan)
+        }
+        return snap
     }
 
     private var cliEnvironment: [String: String] {

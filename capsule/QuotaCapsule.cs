@@ -156,6 +156,12 @@ namespace AntigravityQuotaCapsule
 
         [DataMember(Name = "error")]
         public string Error { get; set; }
+
+        [DataMember(Name = "subscriptionExpiresAtIso")]
+        public string SubscriptionExpiresAtIso { get; set; }
+
+        [DataMember(Name = "subscriptionPlan")]
+        public string SubscriptionPlan { get; set; }
     }
 
     // agy usage --json 响应结构
@@ -315,7 +321,7 @@ namespace AntigravityQuotaCapsule
     // 通过 GitHub Releases API 远程检查更新并执行安全原子自更新
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "3.2.2";
+        public const string CurrentVersion = "3.3.0";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/imgold2023-dot/quota-capsule/releases/latest";
 
         private static readonly DataContractJsonSerializer ReleaseSerializer =
@@ -763,6 +769,9 @@ namespace AntigravityQuotaCapsule
         [DataMember(Name = "languagePreference")]
         public string LanguagePreference { get; set; }
 
+        [DataMember(Name = "manualSubscriptions")]
+        public List<ManualSubscriptionEntry> ManualSubscriptions { get; set; }
+
         public static CapsulePrefs CreateDefault()
         {
             return new CapsulePrefs
@@ -777,6 +786,383 @@ namespace AntigravityQuotaCapsule
                 DockEdgeName = "Top",
                 CodexDockEdgeName = "Top"
             };
+        }
+    }
+
+    [DataContract]
+    public class ManualSubscriptionEntry
+    {
+        [DataMember(Name = "client")]
+        public string Client { get; set; }
+
+        [DataMember(Name = "expiryDate")]
+        public string ExpiryDate { get; set; }
+
+        [DataMember(Name = "monthlyAutoRoll")]
+        public bool MonthlyAutoRoll { get; set; }
+    }
+
+    public sealed class SubscriptionExpiryInfo
+    {
+        public HostClient Client { get; set; }
+        public bool HasExpiry { get; set; }
+        public int DaysRemaining { get; set; }
+        public DateTime TargetDateLocal { get; set; }
+        public bool IsManual { get; set; }
+        public bool MonthlyAutoRoll { get; set; }
+        public string PlanName { get; set; }
+        public string Severity { get; set; }
+        public bool ShowCapsuleBadge { get; set; }
+        public string DetailText { get; set; }
+        public string BadgeText { get; set; }
+    }
+
+    public static class SubscriptionExpiryService
+    {
+        public static string ClientToKey(HostClient client)
+        {
+            if (client == HostClient.Codex) return "codex";
+            if (client == HostClient.Copilot) return "copilot";
+            if (client == HostClient.ClaudeCode) return "claudecode";
+            return "antigravity";
+        }
+
+        public static string GetClientShortTitle(HostClient client)
+        {
+            if (client == HostClient.Codex) return "Codex";
+            if (client == HostClient.Copilot) return "Copilot";
+            if (client == HostClient.ClaudeCode) return "Claude Code";
+            return "Antigravity";
+        }
+
+        public static ManualSubscriptionEntry GetManualEntry(CapsulePrefs prefs, HostClient client)
+        {
+            if (prefs == null || prefs.ManualSubscriptions == null) return null;
+            string key = ClientToKey(client);
+            for (int i = 0; i < prefs.ManualSubscriptions.Count; i++)
+            {
+                ManualSubscriptionEntry e = prefs.ManualSubscriptions[i];
+                if (e != null && string.Equals(e.Client, key, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(e.ExpiryDate))
+                {
+                    return e;
+                }
+            }
+            return null;
+        }
+
+        public static void SetManualEntry(CapsulePrefs prefs, HostClient client, DateTime dateLocal, bool monthlyAutoRoll)
+        {
+            if (prefs == null) return;
+            if (prefs.ManualSubscriptions == null)
+            {
+                prefs.ManualSubscriptions = new List<ManualSubscriptionEntry>();
+            }
+            string key = ClientToKey(client);
+            string formatted = dateLocal.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            for (int i = 0; i < prefs.ManualSubscriptions.Count; i++)
+            {
+                ManualSubscriptionEntry existing = prefs.ManualSubscriptions[i];
+                if (existing != null && string.Equals(existing.Client, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    existing.ExpiryDate = formatted;
+                    existing.MonthlyAutoRoll = monthlyAutoRoll;
+                    return;
+                }
+            }
+            prefs.ManualSubscriptions.Add(new ManualSubscriptionEntry
+            {
+                Client = key,
+                ExpiryDate = formatted,
+                MonthlyAutoRoll = monthlyAutoRoll
+            });
+        }
+
+        public static bool RemoveManualEntry(CapsulePrefs prefs, HostClient client)
+        {
+            if (prefs == null || prefs.ManualSubscriptions == null) return false;
+            string key = ClientToKey(client);
+            bool removed = false;
+            for (int i = prefs.ManualSubscriptions.Count - 1; i >= 0; i--)
+            {
+                ManualSubscriptionEntry e = prefs.ManualSubscriptions[i];
+                if (e != null && string.Equals(e.Client, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    prefs.ManualSubscriptions.RemoveAt(i);
+                    removed = true;
+                }
+            }
+            return removed;
+        }
+
+        // 按月自动顺延：保留初始锚定日（如 31 号），遇到短月自动对齐当月最后一天，下个长月恢复 31 号
+        public static DateTime RollForwardMonthly(DateTime anchorDate, DateTime todayLocal)
+        {
+            DateTime anchor = anchorDate.Date;
+            DateTime today = todayLocal.Date;
+            if (anchor >= today) return anchor;
+
+            int anchorDay = anchor.Day;
+            int totalMonths = (today.Year - anchor.Year) * 12 + (today.Month - anchor.Month);
+            if (totalMonths < 0) totalMonths = 0;
+
+            for (int step = totalMonths; step <= totalMonths + 24; step++)
+            {
+                if (step <= 0) continue;
+                DateTime ym = new DateTime(anchor.Year, anchor.Month, 1).AddMonths(step);
+                int dim = DateTime.DaysInMonth(ym.Year, ym.Month);
+                DateTime candidate = new DateTime(ym.Year, ym.Month, Math.Min(anchorDay, dim));
+                if (candidate >= today) return candidate;
+            }
+            return anchor;
+        }
+
+        public static string FormatRemainingDaysText(int daysRemaining)
+        {
+            if (daysRemaining > 0)
+            {
+                return I18n.IsChinese
+                    ? ("剩 " + daysRemaining + " 天到期")
+                    : ("Expires in " + daysRemaining + "d");
+            }
+            if (daysRemaining == 0)
+            {
+                return I18n.T("今日到期", "Expires today");
+            }
+            int overdue = -daysRemaining;
+            return I18n.IsChinese
+                ? ("已过期 " + overdue + " 天")
+                : ("Expired " + overdue + "d ago");
+        }
+
+        public static string FormatBadgeText(int daysRemaining)
+        {
+            if (daysRemaining > 0)
+            {
+                return I18n.IsChinese
+                    ? ("剩" + daysRemaining + "天")
+                    : (daysRemaining + "d left");
+            }
+            if (daysRemaining == 0)
+            {
+                return I18n.T("今日到期", "Due today");
+            }
+            return I18n.T("已到期", "Expired");
+        }
+
+        public static SubscriptionExpiryInfo Evaluate(HostClient client, QuotaSnapshot snap, CapsulePrefs prefs, DateTime nowLocal)
+        {
+            DateTime today = nowLocal.Date;
+            string plan = snap != null ? snap.SubscriptionPlan : null;
+
+            // 1. 优先读取用户手动配置的订阅到期日
+            ManualSubscriptionEntry manual = GetManualEntry(prefs, client);
+            DateTime manualDate;
+            if (manual != null && TryParseLocalCalendarDate(manual.ExpiryDate, out manualDate))
+            {
+                DateTime effective = manual.MonthlyAutoRoll ? RollForwardMonthly(manualDate, today) : manualDate.Date;
+                return BuildInfo(client, effective, today, true, manual.MonthlyAutoRoll, plan);
+            }
+
+            // 2. 回退到客户端官方自动读取的订阅到期时间
+            string autoIso = snap != null ? snap.SubscriptionExpiresAtIso : null;
+            if (string.IsNullOrWhiteSpace(autoIso) && client == HostClient.Codex && MockSandboxConfig.MockHost != HostClient.Codex)
+            {
+                string cxIso;
+                string cxPlan;
+                if (TryReadLocalCodexSubscription(out cxIso, out cxPlan))
+                {
+                    autoIso = cxIso;
+                    if (string.IsNullOrWhiteSpace(plan)) plan = cxPlan;
+                }
+            }
+
+            DateTime autoLocalDate;
+            if (!string.IsNullOrWhiteSpace(autoIso) && TryParseAutoTimestampToLocalDate(autoIso, out autoLocalDate))
+            {
+                return BuildInfo(client, autoLocalDate, today, false, false, plan);
+            }
+
+            return new SubscriptionExpiryInfo
+            {
+                Client = client,
+                HasExpiry = false,
+                PlanName = plan,
+                Severity = "none",
+                ShowCapsuleBadge = false,
+                DetailText = "",
+                BadgeText = ""
+            };
+        }
+
+        private static SubscriptionExpiryInfo BuildInfo(
+            HostClient client,
+            DateTime targetLocalDate,
+            DateTime todayLocal,
+            bool isManual,
+            bool monthlyAutoRoll,
+            string planName)
+        {
+            int days = (targetLocalDate.Date - todayLocal.Date).Days;
+            string sev = days <= 0 ? "critical" : (days <= 3 ? "warning" : "normal");
+            bool showBadge = days <= 3 && days >= -3;
+            return new SubscriptionExpiryInfo
+            {
+                Client = client,
+                HasExpiry = true,
+                DaysRemaining = days,
+                TargetDateLocal = targetLocalDate.Date,
+                IsManual = isManual,
+                MonthlyAutoRoll = monthlyAutoRoll,
+                PlanName = planName,
+                Severity = sev,
+                ShowCapsuleBadge = showBadge,
+                DetailText = FormatRemainingDaysText(days),
+                BadgeText = showBadge ? FormatBadgeText(days) : ""
+            };
+        }
+
+        public static bool TryParseLocalCalendarDate(string raw, out DateTime dateLocal)
+        {
+            dateLocal = DateTime.MinValue;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            DateTime parsed;
+            if (DateTime.TryParseExact(
+                raw.Trim(),
+                new string[] { "yyyy-MM-dd", "yyyy/MM/dd", "yyyy.MM.dd", "yyyy-M-d", "yyyy/M/d" },
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out parsed))
+            {
+                dateLocal = parsed.Date;
+                return true;
+            }
+            return false;
+        }
+
+        public static bool TryParseAutoTimestampToLocalDate(string isoOrDate, out DateTime dateLocal)
+        {
+            dateLocal = DateTime.MinValue;
+            if (string.IsNullOrWhiteSpace(isoOrDate)) return false;
+            string trimmed = isoOrDate.Trim();
+            if (trimmed.Length <= 10 && TryParseLocalCalendarDate(trimmed, out dateLocal))
+            {
+                return true;
+            }
+            DateTimeOffset dto;
+            if (DateTimeOffset.TryParse(trimmed, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out dto))
+            {
+                dateLocal = dto.ToLocalTime().Date;
+                return true;
+            }
+            return false;
+        }
+
+        public static bool TryReadLocalCodexSubscription(out string expiresAtIso, out string planName)
+        {
+            expiresAtIso = null;
+            planName = null;
+            try
+            {
+                string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string authPath = System.IO.Path.Combine(profile, ".codex", "auth.json");
+                if (!File.Exists(authPath)) return false;
+                string raw = File.ReadAllText(authPath, Encoding.UTF8);
+                return ParseCodexAuthJsonSubscription(raw, out expiresAtIso, out planName);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool ParseCodexAuthJsonSubscription(string rawAuthJson, out string expiresAtIso, out string planName)
+        {
+            expiresAtIso = null;
+            planName = null;
+            if (string.IsNullOrWhiteSpace(rawAuthJson)) return false;
+
+            string tokensBlock = ClaudeCodeLiveClient.ExtractJsonObjectBlock(rawAuthJson, "tokens");
+            string scope = string.IsNullOrEmpty(tokensBlock) ? rawAuthJson : tokensBlock;
+
+            string[] tokenKeys = new string[] { "id_token", "access_token" };
+            for (int i = 0; i < tokenKeys.Length; i++)
+            {
+                string jwt = ClaudeCodeLiveClient.ExtractJsonStringValue(scope, tokenKeys[i]);
+                if (string.IsNullOrEmpty(jwt)) continue;
+                string payloadJson = DecodeJwtPayloadUtf8(jwt);
+                if (string.IsNullOrEmpty(payloadJson)) continue;
+
+                string authClaimBlock = ClaudeCodeLiveClient.ExtractJsonObjectBlock(payloadJson, "https://api.openai.com/auth");
+                if (string.IsNullOrEmpty(authClaimBlock)) continue;
+
+                string rawPlan = ClaudeCodeLiveClient.ExtractJsonStringValue(authClaimBlock, "chatgpt_plan_type");
+                if (!string.IsNullOrWhiteSpace(rawPlan) && string.IsNullOrEmpty(planName))
+                {
+                    planName = NormalizePlanLabel(rawPlan);
+                }
+
+                string rawUntil = ClaudeCodeLiveClient.ExtractJsonStringValue(authClaimBlock, "chatgpt_subscription_active_until");
+                if (!string.IsNullOrWhiteSpace(rawUntil) && string.IsNullOrEmpty(expiresAtIso))
+                {
+                    expiresAtIso = rawUntil.Trim();
+                }
+
+                if (!string.IsNullOrEmpty(expiresAtIso)) return true;
+            }
+            return !string.IsNullOrEmpty(expiresAtIso) || !string.IsNullOrEmpty(planName);
+        }
+
+        public static string DecodeJwtPayloadUtf8(string jwt)
+        {
+            if (string.IsNullOrWhiteSpace(jwt)) return null;
+            string[] parts = jwt.Trim().Split('.');
+            if (parts.Length < 2 || string.IsNullOrEmpty(parts[1])) return null;
+            try
+            {
+                string b64 = parts[1].Replace('-', '+').Replace('_', '/');
+                int mod = b64.Length % 4;
+                if (mod == 2) b64 += "==";
+                else if (mod == 3) b64 += "=";
+                else if (mod == 1) return null;
+                byte[] bytes = Convert.FromBase64String(b64);
+                return Encoding.UTF8.GetString(bytes);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static string NormalizePlanLabel(string rawPlan)
+        {
+            if (string.IsNullOrWhiteSpace(rawPlan)) return null;
+            string p = rawPlan.Trim().ToLowerInvariant();
+            if (p == "pro") return "Pro";
+            if (p == "plus") return "Plus";
+            if (p == "team") return "Team";
+            if (p == "enterprise") return "Enterprise";
+            if (p == "max" || p.Contains("max")) return "Max";
+            if (p == "free" || p.Contains("free")) return "Free";
+            if (p == "individual") return "Pro";
+            if (p == "business") return "Business";
+            return char.ToUpperInvariant(rawPlan.Trim()[0]) + rawPlan.Trim().Substring(1);
+        }
+
+        public static string TryReadLocalClaudePlan()
+        {
+            try
+            {
+                string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string credPath = System.IO.Path.Combine(profile, ".claude", ".credentials.json");
+                if (!File.Exists(credPath)) return null;
+                string raw = File.ReadAllText(credPath, Encoding.UTF8);
+                string subType = ClaudeCodeLiveClient.ExtractJsonStringValue(raw, "subscriptionType");
+                return NormalizePlanLabel(subType);
+            }
+            catch
+            {
+                return null;
+            }
         }
     }
 
@@ -1790,7 +2176,15 @@ namespace AntigravityQuotaCapsule
                         return new QuotaSnapshot { Ok = false, FetchedAt = DateTime.UtcNow.ToString("o"), Pools = new List<QuotaPool>(), Error = I18n.T("Codex 额度同步超时", "Codex quota sync timed out") };
                     }
 
-                    return ParseRpcResponse(respLine);
+                    QuotaSnapshot parsed = ParseRpcResponse(respLine);
+                    string cxExpIso;
+                    string cxPlan;
+                    if (SubscriptionExpiryService.TryReadLocalCodexSubscription(out cxExpIso, out cxPlan))
+                    {
+                        if (!string.IsNullOrEmpty(cxExpIso)) parsed.SubscriptionExpiresAtIso = cxExpIso;
+                        if (!string.IsNullOrEmpty(cxPlan)) parsed.SubscriptionPlan = cxPlan;
+                    }
+                    return parsed;
                 }
                 catch (Exception ex)
                 {
@@ -2120,7 +2514,10 @@ namespace AntigravityQuotaCapsule
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                 {
-                    return ParseUsageJson(reader.ReadToEnd());
+                    QuotaSnapshot parsed = ParseUsageJson(reader.ReadToEnd());
+                    string claudePlan = SubscriptionExpiryService.TryReadLocalClaudePlan();
+                    if (!string.IsNullOrEmpty(claudePlan)) parsed.SubscriptionPlan = claudePlan;
+                    return parsed;
                 }
             }
             catch (WebException wex)
@@ -2534,11 +2931,31 @@ namespace AntigravityQuotaCapsule
                 return new QuotaSnapshot { Ok = false, Error = "COPILOT_NO_QUOTA" };
             }
 
+            string sku = ClaudeCodeLiveClient.ExtractJsonStringValue(json, "access_type_sku") ?? "";
+            string copPlan = ClaudeCodeLiveClient.ExtractJsonStringValue(json, "copilot_plan") ?? "";
+            bool isFreeSku = sku.IndexOf("free", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool hasExplicitNoUpgrade = json.IndexOf("\"can_upgrade_plan\"", StringComparison.Ordinal) >= 0 &&
+                                        !ClaudeCodeLiveClient.ExtractJsonBool(json, "can_upgrade_plan");
+            bool isPaidCopilot = !isFreeSku && (
+                sku.IndexOf("subscriber", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                sku.IndexOf("business", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                sku.IndexOf("enterprise", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                string.Equals(copPlan, "business", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(copPlan, "enterprise", StringComparison.OrdinalIgnoreCase) ||
+                hasExplicitNoUpgrade ||
+                (string.IsNullOrEmpty(sku) && premHasQuota));
+
+            string planLabel = isFreeSku
+                ? "Free"
+                : (!string.IsNullOrEmpty(copPlan) ? SubscriptionExpiryService.NormalizePlanLabel(copPlan) : (isPaidCopilot ? "Pro" : null));
+
             return new QuotaSnapshot
             {
                 Ok = true,
                 FetchedAt = DateTime.UtcNow.ToString("o"),
-                Pools = pools
+                Pools = pools,
+                SubscriptionExpiresAtIso = (isPaidCopilot && !string.IsNullOrEmpty(resetDate)) ? resetDate : null,
+                SubscriptionPlan = planLabel
             };
         }
     }
@@ -3173,6 +3590,12 @@ namespace AntigravityQuotaCapsule
         private MenuItem _langAutoMenuItem;
         private MenuItem _langZhMenuItem;
         private MenuItem _langEnMenuItem;
+        private MenuItem _subExpiryParentMenuItem;
+        private MenuItem _subAgMenuItem;
+        private MenuItem _subCodexMenuItem;
+        private MenuItem _subCopilotMenuItem;
+        private MenuItem _subClaudeMenuItem;
+        private bool _isExpiryDialogOpen = false;
         private ContextMenu _contextMenu;
         private Popup _hoverCardPopup;
         private Border _hoverCardBorder;
@@ -3767,6 +4190,23 @@ namespace AntigravityQuotaCapsule
                                     return;
                                 }
                             }
+                            if (_subExpiryParentMenuItem != null && _subExpiryParentMenuItem.IsSubmenuOpen)
+                            {
+                                if (IsPointInsideVisual(_subAgMenuItem, clickX, clickY) ||
+                                    IsPointInsideVisual(_subCodexMenuItem, clickX, clickY) ||
+                                    IsPointInsideVisual(_subCopilotMenuItem, clickX, clickY) ||
+                                    IsPointInsideVisual(_subClaudeMenuItem, clickX, clickY))
+                                {
+                                    return;
+                                }
+                                var subPopup = _subExpiryParentMenuItem.Template != null
+                                    ? _subExpiryParentMenuItem.Template.FindName("PART_Popup", _subExpiryParentMenuItem) as Popup
+                                    : null;
+                                if (subPopup != null && subPopup.Child != null && IsPointInsideVisual(subPopup.Child, clickX, clickY))
+                                {
+                                    return;
+                                }
+                            }
                         }
                         catch
                         {
@@ -4250,6 +4690,20 @@ namespace AntigravityQuotaCapsule
             langMenu.DropDownItems.Add(langZhItem);
             langMenu.DropDownItems.Add(langEnItem);
 
+            var subMenu = new WinForms.ToolStripMenuItem(I18n.T("订阅到期设置", "Subscription Expiry"));
+            var subAgTray = new WinForms.ToolStripMenuItem("Antigravity");
+            var subCodexTray = new WinForms.ToolStripMenuItem("Codex");
+            var subCopilotTray = new WinForms.ToolStripMenuItem("Copilot");
+            var subClaudeTray = new WinForms.ToolStripMenuItem("Claude Code");
+            subAgTray.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => ShowSubscriptionExpiryDialog(HostClient.Antigravity)));
+            subCodexTray.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => ShowSubscriptionExpiryDialog(HostClient.Codex)));
+            subCopilotTray.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => ShowSubscriptionExpiryDialog(HostClient.Copilot)));
+            subClaudeTray.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => ShowSubscriptionExpiryDialog(HostClient.ClaudeCode)));
+            subMenu.DropDownItems.Add(subAgTray);
+            subMenu.DropDownItems.Add(subCodexTray);
+            subMenu.DropDownItems.Add(subCopilotTray);
+            subMenu.DropDownItems.Add(subClaudeTray);
+
             var alwaysShowItem = new WinForms.ToolStripMenuItem(I18n.T("始终显示（切软件不隐藏）", "Always Visible"));
             alwaysShowItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -4302,11 +4756,16 @@ namespace AntigravityQuotaCapsule
                 langZhItem.Checked = lp == "zh";
                 langEnItem.Checked = lp == "en";
                 alwaysShowItem.Checked = _prefs.AlwaysShow;
+                subAgTray.Text = FormatSubscriptionMenuLabel(HostClient.Antigravity);
+                subCodexTray.Text = FormatSubscriptionMenuLabel(HostClient.Codex);
+                subCopilotTray.Text = FormatSubscriptionMenuLabel(HostClient.Copilot);
+                subClaudeTray.Text = FormatSubscriptionMenuLabel(HostClient.ClaudeCode);
             };
 
             menu.Items.Add(locateItem);
             menu.Items.Add(refreshItem);
             menu.Items.Add(styleMenu);
+            menu.Items.Add(subMenu);
             menu.Items.Add(langMenu);
             menu.Items.Add(alwaysShowItem);
             menu.Items.Add(guideItem);
@@ -4801,6 +5260,7 @@ namespace AntigravityQuotaCapsule
                     FontSize = 11,
                     Foreground = mutedBrush
                 });
+                AppendHoverCardSubscriptionSection(titleBrush, mutedBrush, nameBrush, sepBrush, badgeBg);
                 return;
             }
 
@@ -4936,6 +5396,8 @@ namespace AntigravityQuotaCapsule
                 _hoverCardContent.Children.Add(itemStack);
             }
 
+            AppendHoverCardSubscriptionSection(titleBrush, mutedBrush, nameBrush, sepBrush, badgeBg);
+
             _hoverCardContent.Children.Add(new Border { Height = 1, Background = sepBrush, Margin = new Thickness(0, 8, 0, 5) });
             _hoverCardContent.Children.Add(new TextBlock
             {
@@ -4944,6 +5406,569 @@ namespace AntigravityQuotaCapsule
                 FontSize = 9.4,
                 Foreground = mutedBrush
             });
+        }
+
+        private QuotaSnapshot GetRawSnapshotForClient(HostClient client)
+        {
+            if (client == HostClient.Codex) return _codexSnapshot;
+            if (client == HostClient.ClaudeCode) return _claudeSnapshot;
+            if (client == HostClient.Copilot) return _copilotSnapshot;
+            return _antigravitySnapshot;
+        }
+
+        private List<HostClient> GetEffectiveClientsForActiveHost()
+        {
+            var list = new List<HostClient>();
+            if (_activeClient == HostClient.Copilot && MockSandboxConfig.MockHost != HostClient.Copilot && (_vsCodeHasCodexExt || _vsCodeHasClaudeExt))
+            {
+                if (_vsCodeHasCodexExt) list.Add(HostClient.Codex);
+                if (_vsCodeHasClaudeExt) list.Add(HostClient.ClaudeCode);
+                if (_vsCodeHasCopilotExt || list.Count == 0) list.Add(HostClient.Copilot);
+                return list;
+            }
+            list.Add(_activeClient == HostClient.None ? HostClient.Antigravity : _activeClient);
+            return list;
+        }
+
+        private SubscriptionExpiryInfo EvaluateClientSubscription(HostClient client)
+        {
+            return SubscriptionExpiryService.Evaluate(client, GetRawSnapshotForClient(client), _prefs, DateTime.Now);
+        }
+
+        private SubscriptionExpiryInfo GetUrgentSubscriptionForActiveClient()
+        {
+            List<HostClient> clients = GetEffectiveClientsForActiveHost();
+            SubscriptionExpiryInfo best = null;
+            for (int i = 0; i < clients.Count; i++)
+            {
+                SubscriptionExpiryInfo info = EvaluateClientSubscription(clients[i]);
+                if (info != null && info.ShowCapsuleBadge)
+                {
+                    if (best == null || info.DaysRemaining < best.DaysRemaining)
+                    {
+                        best = info;
+                    }
+                }
+            }
+            return best;
+        }
+
+        private void AppendHoverCardSubscriptionSection(
+            Brush titleBrush,
+            Brush mutedBrush,
+            Brush nameBrush,
+            Brush sepBrush,
+            Brush badgeBg)
+        {
+            List<HostClient> clients = GetEffectiveClientsForActiveHost();
+            bool multiClient = clients.Count > 1;
+            var configured = new List<SubscriptionExpiryInfo>();
+            for (int i = 0; i < clients.Count; i++)
+            {
+                SubscriptionExpiryInfo info = EvaluateClientSubscription(clients[i]);
+                if (info != null && info.HasExpiry)
+                {
+                    configured.Add(info);
+                }
+            }
+
+            _hoverCardContent.Children.Add(new Border { Height = 1, Background = sepBrush, Margin = new Thickness(0, 8, 0, 6) });
+
+            if (configured.Count == 0)
+            {
+                string planHint = "";
+                if (!multiClient && clients.Count == 1)
+                {
+                    SubscriptionExpiryInfo single = EvaluateClientSubscription(clients[0]);
+                    if (single != null && !string.IsNullOrWhiteSpace(single.PlanName) && !string.Equals(single.PlanName, "Free", StringComparison.OrdinalIgnoreCase))
+                    {
+                        planHint = " (" + single.PlanName + ")";
+                    }
+                }
+                _hoverCardContent.Children.Add(new TextBlock
+                {
+                    Text = I18n.T("订阅到期日" + planHint + " · 右键菜单可设置", "Subscription expiry" + planHint + " · Right-click to set"),
+                    FontFamily = UiFont,
+                    FontSize = 9.7,
+                    Foreground = mutedBrush
+                });
+                return;
+            }
+
+            for (int i = 0; i < configured.Count; i++)
+            {
+                SubscriptionExpiryInfo info = configured[i];
+                var rowGrid = new Grid { Margin = new Thickness(0, i == 0 ? 0 : 5, 0, 0) };
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                string leftTitle = multiClient
+                    ? (SubscriptionExpiryService.GetClientShortTitle(info.Client) + I18n.T(" 订阅", " Sub"))
+                    : I18n.T("订阅有效期", "Subscription");
+
+                if (!string.IsNullOrWhiteSpace(info.PlanName) && !string.Equals(info.PlanName, "Free", StringComparison.OrdinalIgnoreCase))
+                {
+                    leftTitle += " · " + info.PlanName;
+                }
+                if (info.IsManual && info.MonthlyAutoRoll)
+                {
+                    leftTitle += I18n.T(" (按月)", " (Monthly)");
+                }
+
+                var leftTb = new TextBlock
+                {
+                    Text = leftTitle,
+                    FontFamily = UiFont,
+                    FontSize = 10.2,
+                    Foreground = titleBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(leftTb, 0);
+                rowGrid.Children.Add(leftTb);
+
+                Brush pillFg;
+                Brush pillBg;
+                Brush pillBorder;
+                if (string.Equals(info.Severity, "critical", StringComparison.Ordinal))
+                {
+                    Color c = GetAccentColor("critical");
+                    pillFg = new SolidColorBrush(c);
+                    pillBg = new SolidColorBrush(Color.FromArgb(_isDarkTheme ? (byte)36 : (byte)24, c.R, c.G, c.B));
+                    pillBorder = new SolidColorBrush(Color.FromArgb(_isDarkTheme ? (byte)96 : (byte)76, c.R, c.G, c.B));
+                }
+                else if (string.Equals(info.Severity, "warning", StringComparison.Ordinal))
+                {
+                    Color w = GetAccentColor("warning");
+                    pillFg = new SolidColorBrush(w);
+                    pillBg = new SolidColorBrush(Color.FromArgb(_isDarkTheme ? (byte)34 : (byte)24, w.R, w.G, w.B));
+                    pillBorder = new SolidColorBrush(Color.FromArgb(_isDarkTheme ? (byte)92 : (byte)72, w.R, w.G, w.B));
+                }
+                else
+                {
+                    pillFg = nameBrush;
+                    pillBg = badgeBg;
+                    pillBorder = Brushes.Transparent;
+                }
+
+                var pill = new Border
+                {
+                    Background = pillBg,
+                    BorderBrush = pillBorder,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(6, 1.8, 6, 1.8),
+                    Margin = new Thickness(12, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = info.DetailText,
+                        FontFamily = UiFont,
+                        FontSize = 10.0,
+                        FontWeight = info.ShowCapsuleBadge ? FontWeights.SemiBold : FontWeights.Normal,
+                        Foreground = pillFg,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                Grid.SetColumn(pill, 1);
+                rowGrid.Children.Add(pill);
+                _hoverCardContent.Children.Add(rowGrid);
+            }
+        }
+
+        private string FormatSubscriptionMenuLabel(HostClient client)
+        {
+            string baseName = SubscriptionExpiryService.GetClientShortTitle(client);
+            SubscriptionExpiryInfo info = EvaluateClientSubscription(client);
+            if (info != null && info.HasExpiry)
+            {
+                string src = info.IsManual
+                    ? (info.MonthlyAutoRoll ? I18n.T("按月", "Monthly") : I18n.T("手动", "Manual"))
+                    : I18n.T("自动", "Auto");
+                return baseName + " (" + info.DetailText + " · " + src + ")";
+            }
+            return baseName + I18n.T(" (点击设置…)", " (Set expiry…)");
+        }
+
+        private void ShowSubscriptionExpiryDialog(HostClient targetClient)
+        {
+            if (_isExpiryDialogOpen) return;
+            _isExpiryDialogOpen = true;
+            HideHoverCard(immediate: true);
+            DismissOnboardingCard(persist: true);
+            if (_contextMenu != null && _contextMenu.IsOpen) _contextMenu.IsOpen = false;
+
+            try
+            {
+                bool dark = _isDarkTheme;
+                Color winBgColor = dark ? Color.FromRgb(22, 24, 30) : Color.FromRgb(250, 251, 254);
+                Color borderColor = dark ? Color.FromArgb(62, 255, 255, 255) : Color.FromArgb(38, 15, 23, 42);
+                var titleBrush = new SolidColorBrush(dark ? Color.FromRgb(241, 245, 249) : Color.FromRgb(15, 23, 42));
+                var subBrush = new SolidColorBrush(dark ? Color.FromRgb(148, 163, 184) : Color.FromRgb(100, 116, 139));
+                var inputBg = new SolidColorBrush(dark ? Color.FromRgb(32, 35, 44) : Color.FromRgb(255, 255, 255));
+                var inputBorder = new SolidColorBrush(dark ? Color.FromArgb(64, 255, 255, 255) : Color.FromArgb(52, 15, 23, 42));
+                var accentColor = dark ? Color.FromRgb(56, 189, 248) : Color.FromRgb(37, 99, 235);
+                var accentBrush = new SolidColorBrush(accentColor);
+
+                string clientTitle = SubscriptionExpiryService.GetClientShortTitle(targetClient);
+                ManualSubscriptionEntry existingManual = SubscriptionExpiryService.GetManualEntry(_prefs, targetClient);
+                QuotaSnapshot rawSnap = GetRawSnapshotForClient(targetClient);
+
+                // 检查是否存在官方自动读取到的到期状态（供提示和默认初值参考）
+                CapsulePrefs emptyPrefs = new CapsulePrefs();
+                SubscriptionExpiryInfo autoInfo = SubscriptionExpiryService.Evaluate(targetClient, rawSnap, emptyPrefs, DateTime.Now);
+
+                DateTime initialDate = DateTime.Now.Date.AddMonths(1);
+                bool initialMonthly = true;
+                DateTime parsedManual;
+                if (existingManual != null && SubscriptionExpiryService.TryParseLocalCalendarDate(existingManual.ExpiryDate, out parsedManual))
+                {
+                    initialDate = existingManual.MonthlyAutoRoll
+                        ? SubscriptionExpiryService.RollForwardMonthly(parsedManual, DateTime.Now.Date)
+                        : parsedManual;
+                    initialMonthly = existingManual.MonthlyAutoRoll;
+                }
+                else if (autoInfo != null && autoInfo.HasExpiry)
+                {
+                    initialDate = autoInfo.TargetDateLocal;
+                }
+
+                var dlg = new Window
+                {
+                    Title = I18n.T("订阅到期设置 - ", "Subscription Expiry - ") + clientTitle,
+                    Width = 344,
+                    SizeToContent = SizeToContent.Height,
+                    WindowStyle = WindowStyle.None,
+                    AllowsTransparency = true,
+                    Background = Brushes.Transparent,
+                    ResizeMode = ResizeMode.NoResize,
+                    Topmost = true,
+                    ShowInTaskbar = false,
+                    WindowStartupLocation = WindowStartupLocation.CenterScreen
+                };
+
+                var rootBorder = new Border
+                {
+                    CornerRadius = new CornerRadius(13),
+                    Background = new SolidColorBrush(winBgColor),
+                    BorderBrush = new SolidColorBrush(borderColor),
+                    BorderThickness = new Thickness(1),
+                    Margin = new Thickness(14),
+                    Padding = new Thickness(18, 15, 18, 15),
+                    SnapsToDevicePixels = true,
+                    Effect = new DropShadowEffect
+                    {
+                        Color = Colors.Black,
+                        BlurRadius = 22,
+                        ShadowDepth = 6,
+                        Opacity = dark ? 0.55 : 0.22,
+                        Direction = 270
+                    }
+                };
+
+                var stack = new StackPanel { Orientation = Orientation.Vertical };
+
+                // 顶部标题栏（支持拖动）
+                var headerBar = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 10), Background = Brushes.Transparent };
+                headerBar.MouseLeftButtonDown += (s, e) => { try { dlg.DragMove(); } catch { } };
+                var closeLbl = new TextBlock
+                {
+                    Text = "✕",
+                    FontFamily = UiFont,
+                    FontSize = 12,
+                    Foreground = subBrush,
+                    Cursor = Cursors.Hand,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Padding = new Thickness(4, 0, 0, 0)
+                };
+                closeLbl.MouseLeftButtonDown += (s, e) => { e.Handled = true; dlg.Close(); };
+                DockPanel.SetDock(closeLbl, Dock.Right);
+                headerBar.Children.Add(closeLbl);
+                headerBar.Children.Add(new TextBlock
+                {
+                    Text = clientTitle + " · " + I18n.T("订阅到期日", "Subscription Expiry"),
+                    FontFamily = UiFont,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = titleBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                stack.Children.Add(headerBar);
+
+                if (autoInfo != null && autoInfo.HasExpiry)
+                {
+                    stack.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(7),
+                        Background = new SolidColorBrush(dark ? Color.FromArgb(26, 56, 189, 248) : Color.FromArgb(18, 37, 99, 235)),
+                        Padding = new Thickness(9, 6, 9, 6),
+                        Margin = new Thickness(0, 0, 0, 10),
+                        Child = new TextBlock
+                        {
+                            Text = I18n.T(
+                                "已自动识别官方订阅：" + autoInfo.DetailText + "。手动保存将优先使用你的设定。",
+                                "Auto-detected official status: " + autoInfo.DetailText + ". Saving overrides it."),
+                            FontFamily = UiFont,
+                            FontSize = 10.2,
+                            Foreground = accentBrush,
+                            TextWrapping = TextWrapping.Wrap
+                        }
+                    });
+                }
+
+                stack.Children.Add(new TextBlock
+                {
+                    Text = I18n.T("到期日期 (YYYY-MM-DD)", "Expiry Date (YYYY-MM-DD)"),
+                    FontFamily = UiFont,
+                    FontSize = 10.5,
+                    Foreground = subBrush,
+                    Margin = new Thickness(0, 0, 0, 5)
+                });
+
+                var inputRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var dateBox = new TextBox
+                {
+                    Text = initialDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                    FontFamily = MonoFont,
+                    FontSize = 12,
+                    Foreground = titleBrush,
+                    Background = inputBg,
+                    BorderBrush = inputBorder,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(8, 5, 8, 5),
+                    VerticalContentAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(dateBox, 0);
+                inputRow.Children.Add(dateBox);
+
+                var picker = new DatePicker
+                {
+                    SelectedDate = initialDate,
+                    Width = 30,
+                    Margin = new Thickness(6, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = I18n.T("从日历选择", "Pick from calendar")
+                };
+                Grid.SetColumn(picker, 1);
+                inputRow.Children.Add(picker);
+                stack.Children.Add(inputRow);
+
+                // 快捷填充芯片：+7 天 / +1 个月 / +1 年
+                var quickPanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                Tuple<string, Func<DateTime>>[] quickActions = new Tuple<string, Func<DateTime>>[]
+                {
+                    Tuple.Create(I18n.T("+7 天", "+7d"), (Func<DateTime>)(() => DateTime.Now.Date.AddDays(7))),
+                    Tuple.Create(I18n.T("+1 个月", "+1 mo"), (Func<DateTime>)(() => DateTime.Now.Date.AddMonths(1))),
+                    Tuple.Create(I18n.T("+1 年", "+1 yr"), (Func<DateTime>)(() => DateTime.Now.Date.AddYears(1)))
+                };
+                for (int q = 0; q < quickActions.Length; q++)
+                {
+                    var qa = quickActions[q];
+                    var chip = new Border
+                    {
+                        CornerRadius = new CornerRadius(5),
+                        Background = new SolidColorBrush(dark ? Color.FromArgb(22, 255, 255, 255) : Color.FromArgb(14, 15, 23, 42)),
+                        BorderBrush = inputBorder,
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(8, 3, 8, 3),
+                        Margin = new Thickness(q == 0 ? 0 : 6, 0, 0, 0),
+                        Cursor = Cursors.Hand,
+                        Child = new TextBlock
+                        {
+                            Text = qa.Item1,
+                            FontFamily = UiFont,
+                            FontSize = 10.2,
+                            Foreground = titleBrush
+                        }
+                    };
+                    chip.MouseLeftButtonDown += (s, e) =>
+                    {
+                        e.Handled = true;
+                        DateTime d = qa.Item2();
+                        dateBox.Text = d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                    };
+                    quickPanel.Children.Add(chip);
+                }
+                stack.Children.Add(quickPanel);
+
+                var monthlyCheck = new CheckBox
+                {
+                    IsChecked = initialMonthly,
+                    Margin = new Thickness(0, 0, 0, 8),
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                    Content = new TextBlock
+                    {
+                        Text = I18n.T("到期后按月自动顺延（包月自动续费推荐）", "Auto-roll monthly after expiry"),
+                        FontFamily = UiFont,
+                        FontSize = 10.8,
+                        Foreground = titleBrush
+                    }
+                };
+                stack.Children.Add(monthlyCheck);
+
+                var previewTb = new TextBlock
+                {
+                    FontFamily = UiFont,
+                    FontSize = 10.6,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = accentBrush,
+                    Margin = new Thickness(0, 0, 0, 12)
+                };
+                stack.Children.Add(previewTb);
+
+                bool syncingDate = false;
+                Action updatePreview = () =>
+                {
+                    DateTime d;
+                    if (!SubscriptionExpiryService.TryParseLocalCalendarDate(dateBox.Text, out d))
+                    {
+                        previewTb.Text = I18n.T("请输入有效日期，例如 2027-01-15", "Enter a valid date, e.g. 2027-01-15");
+                        previewTb.Foreground = new SolidColorBrush(GetAccentColor("critical"));
+                        return;
+                    }
+                    bool roll = monthlyCheck.IsChecked == true;
+                    DateTime eff = roll ? SubscriptionExpiryService.RollForwardMonthly(d, DateTime.Now.Date) : d.Date;
+                    int days = (eff - DateTime.Now.Date).Days;
+                    previewTb.Text = I18n.T("展示预览：", "Preview: ") + SubscriptionExpiryService.FormatRemainingDaysText(days);
+                    previewTb.Foreground = days <= 0
+                        ? new SolidColorBrush(GetAccentColor("critical"))
+                        : (days <= 3 ? new SolidColorBrush(GetAccentColor("warning")) : accentBrush);
+                };
+
+                dateBox.TextChanged += (s, e) =>
+                {
+                    if (syncingDate) return;
+                    DateTime d;
+                    if (SubscriptionExpiryService.TryParseLocalCalendarDate(dateBox.Text, out d))
+                    {
+                        syncingDate = true;
+                        picker.SelectedDate = d;
+                        syncingDate = false;
+                    }
+                    updatePreview();
+                };
+                picker.SelectedDateChanged += (s, e) =>
+                {
+                    if (syncingDate || !picker.SelectedDate.HasValue) return;
+                    syncingDate = true;
+                    dateBox.Text = picker.SelectedDate.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                    syncingDate = false;
+                    updatePreview();
+                };
+                monthlyCheck.Checked += (s, e) => updatePreview();
+                monthlyCheck.Unchecked += (s, e) => updatePreview();
+                updatePreview();
+
+                // 底部操作栏
+                var btnRow = new DockPanel { LastChildFill = false };
+                if (existingManual != null)
+                {
+                    var clearBtn = new Border
+                    {
+                        CornerRadius = new CornerRadius(6),
+                        Background = Brushes.Transparent,
+                        BorderBrush = new SolidColorBrush(Color.FromArgb(80, 240, 106, 111)),
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(9, 4.5, 9, 4.5),
+                        Cursor = Cursors.Hand,
+                        Child = new TextBlock
+                        {
+                            Text = autoInfo != null && autoInfo.HasExpiry
+                                ? I18n.T("恢复自动", "Use Auto")
+                                : I18n.T("清除", "Clear"),
+                            FontFamily = UiFont,
+                            FontSize = 10.6,
+                            Foreground = new SolidColorBrush(GetAccentColor("critical"))
+                        }
+                    };
+                    clearBtn.MouseLeftButtonDown += (s, e) =>
+                    {
+                        e.Handled = true;
+                        SubscriptionExpiryService.RemoveManualEntry(_prefs, targetClient);
+                        SavePrefs();
+                        RenderPools(force: true);
+                        dlg.Close();
+                    };
+                    DockPanel.SetDock(clearBtn, Dock.Left);
+                    btnRow.Children.Add(clearBtn);
+                }
+
+                var saveBtn = new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(accentColor),
+                    Padding = new Thickness(14, 5, 14, 5),
+                    Margin = new Thickness(8, 0, 0, 0),
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock
+                    {
+                        Text = I18n.T("保存", "Save"),
+                        FontFamily = UiFont,
+                        FontSize = 10.8,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Brushes.White
+                    }
+                };
+                Action trySave = () =>
+                {
+                    DateTime d;
+                    if (!SubscriptionExpiryService.TryParseLocalCalendarDate(dateBox.Text, out d))
+                    {
+                        updatePreview();
+                        return;
+                    }
+                    SubscriptionExpiryService.SetManualEntry(_prefs, targetClient, d, monthlyCheck.IsChecked == true);
+                    SavePrefs();
+                    RenderPools(force: true);
+                    dlg.Close();
+                };
+                saveBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; trySave(); };
+                DockPanel.SetDock(saveBtn, Dock.Right);
+                btnRow.Children.Add(saveBtn);
+
+                var cancelBtn = new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(dark ? Color.FromArgb(20, 255, 255, 255) : Color.FromArgb(14, 15, 23, 42)),
+                    Padding = new Thickness(12, 5, 12, 5),
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock
+                    {
+                        Text = I18n.T("取消", "Cancel"),
+                        FontFamily = UiFont,
+                        FontSize = 10.8,
+                        Foreground = titleBrush
+                    }
+                };
+                cancelBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; dlg.Close(); };
+                DockPanel.SetDock(cancelBtn, Dock.Right);
+                btnRow.Children.Add(cancelBtn);
+
+                stack.Children.Add(btnRow);
+                rootBorder.Child = stack;
+                dlg.Content = rootBorder;
+
+                dlg.KeyDown += (s, e) =>
+                {
+                    if (e.Key == Key.Escape) { e.Handled = true; dlg.Close(); }
+                    else if (e.Key == Key.Enter) { e.Handled = true; trySave(); }
+                };
+                dlg.Closed += (s, e) =>
+                {
+                    _isExpiryDialogOpen = false;
+                    SyncWindowVisibilityAndPosition();
+                };
+                dlg.Show();
+                dlg.Activate();
+                dateBox.Focus();
+                dateBox.SelectAll();
+            }
+            catch
+            {
+                _isExpiryDialogOpen = false;
+            }
         }
 
         private static string FormatResetCountdown(string isoTime, int currentPct)
@@ -5323,6 +6348,28 @@ namespace AntigravityQuotaCapsule
             _langParentMenuItem.Items.Add(_langZhMenuItem);
             _langParentMenuItem.Items.Add(_langEnMenuItem);
 
+            _subAgMenuItem = new MenuItem { Header = FormatSubscriptionMenuLabel(HostClient.Antigravity), Style = itemStyle };
+            _subAgMenuItem.Click += (s, e) => ShowSubscriptionExpiryDialog(HostClient.Antigravity);
+
+            _subCodexMenuItem = new MenuItem { Header = FormatSubscriptionMenuLabel(HostClient.Codex), Style = itemStyle };
+            _subCodexMenuItem.Click += (s, e) => ShowSubscriptionExpiryDialog(HostClient.Codex);
+
+            _subCopilotMenuItem = new MenuItem { Header = FormatSubscriptionMenuLabel(HostClient.Copilot), Style = itemStyle };
+            _subCopilotMenuItem.Click += (s, e) => ShowSubscriptionExpiryDialog(HostClient.Copilot);
+
+            _subClaudeMenuItem = new MenuItem { Header = FormatSubscriptionMenuLabel(HostClient.ClaudeCode), Style = itemStyle };
+            _subClaudeMenuItem.Click += (s, e) => ShowSubscriptionExpiryDialog(HostClient.ClaudeCode);
+
+            _subExpiryParentMenuItem = new MenuItem
+            {
+                Header = I18n.T("订阅到期设置", "Subscription Expiry"),
+                Style = itemStyle
+            };
+            _subExpiryParentMenuItem.Items.Add(_subAgMenuItem);
+            _subExpiryParentMenuItem.Items.Add(_subCodexMenuItem);
+            _subExpiryParentMenuItem.Items.Add(_subCopilotMenuItem);
+            _subExpiryParentMenuItem.Items.Add(_subClaudeMenuItem);
+
             var alwaysShowItem = new MenuItem
             {
                 Header = I18n.T("始终显示（切软件不隐藏）", "Always Visible"),
@@ -5358,6 +6405,7 @@ namespace AntigravityQuotaCapsule
             menu.Items.Add(_installAgyMenuItem);
             menu.Items.Add(_loginAgyMenuItem);
             menu.Items.Add(_styleParentMenuItem);
+            menu.Items.Add(_subExpiryParentMenuItem);
             menu.Items.Add(_langParentMenuItem);
             menu.Items.Add(alwaysShowItem);
             menu.Items.Add(resetPosItem);
@@ -5386,6 +6434,10 @@ namespace AntigravityQuotaCapsule
                 if (_langAutoMenuItem != null) _langAutoMenuItem.IsChecked = openLang == "auto";
                 if (_langZhMenuItem != null) _langZhMenuItem.IsChecked = openLang == "zh";
                 if (_langEnMenuItem != null) _langEnMenuItem.IsChecked = openLang == "en";
+                if (_subAgMenuItem != null) _subAgMenuItem.Header = FormatSubscriptionMenuLabel(HostClient.Antigravity);
+                if (_subCodexMenuItem != null) _subCodexMenuItem.Header = FormatSubscriptionMenuLabel(HostClient.Codex);
+                if (_subCopilotMenuItem != null) _subCopilotMenuItem.Header = FormatSubscriptionMenuLabel(HostClient.Copilot);
+                if (_subClaudeMenuItem != null) _subClaudeMenuItem.Header = FormatSubscriptionMenuLabel(HostClient.ClaudeCode);
 
                 if (_isUpdating)
                 {
@@ -6050,6 +7102,11 @@ namespace AntigravityQuotaCapsule
                       .Append(p.Status).Append(';');
                 }
             }
+            SubscriptionExpiryInfo urgent = GetUrgentSubscriptionForActiveClient();
+            if (urgent != null && urgent.ShowCapsuleBadge)
+            {
+                sb.Append("|SUB:").Append(urgent.DaysRemaining).Append(':').Append(I18n.IsChinese ? "Z" : "E");
+            }
             return sb.ToString();
         }
 
@@ -6137,24 +7194,28 @@ namespace AntigravityQuotaCapsule
             if (_displayDensity == DisplayDensity.Micro)
             {
                 RenderMicroRingPools(snapshot);
+                AppendCapsuleExpiryBadgeIfNeeded(isMicroMode: true);
                 return;
             }
 
             if (IsMechanicalStyle())
             {
                 RenderMechanicalPools(snapshot, labelBrush, mutedBrush, valueDefaultBrush);
+                AppendCapsuleExpiryBadgeIfNeeded(isMicroMode: false);
                 return;
             }
 
             if (IsGlassStyle())
             {
                 RenderGlassPools(snapshot, labelBrush, mutedBrush, valueDefaultBrush);
+                AppendCapsuleExpiryBadgeIfNeeded(isMicroMode: false);
                 return;
             }
 
             if (IsTerminalStyle())
             {
                 RenderTerminalPools(snapshot, mutedBrush);
+                AppendCapsuleExpiryBadgeIfNeeded(isMicroMode: false);
                 return;
             }
 
@@ -6299,6 +7360,79 @@ namespace AntigravityQuotaCapsule
                 col.Children.Add(underlineTrack);
                 _poolsPanel.Children.Add(col);
             }
+
+            AppendCapsuleExpiryBadgeIfNeeded(isMicroMode: false);
+        }
+
+        // 临近到期（≤3 天、今日到期或刚逾期 3 天内）时在主胶囊旁显示轻量提醒角标
+        private void AppendCapsuleExpiryBadgeIfNeeded(bool isMicroMode)
+        {
+            SubscriptionExpiryInfo urgent = GetUrgentSubscriptionForActiveClient();
+            if (urgent == null || !urgent.ShowCapsuleBadge) return;
+
+            bool isCrit = string.Equals(urgent.Severity, "critical", StringComparison.Ordinal);
+            Color warnColor = GetAccentColor(isCrit ? "critical" : "warning");
+
+            if (isMicroMode)
+            {
+                // 极微圆环模式下不增加胶囊横向宽度，仅在最后一个圆环右上角叠放 6.5px 醒目提醒小圆点
+                if (_poolsPanel.Children.Count > 0)
+                {
+                    Grid lastRing = _poolsPanel.Children[_poolsPanel.Children.Count - 1] as Grid;
+                    if (lastRing != null)
+                    {
+                        var dot = new Ellipse
+                        {
+                            Width = 6.5,
+                            Height = 6.5,
+                            Fill = new SolidColorBrush(warnColor),
+                            Stroke = new SolidColorBrush(_isDarkTheme ? Color.FromRgb(18, 20, 26) : Color.FromRgb(248, 250, 252)),
+                            StrokeThickness = 1.1,
+                            HorizontalAlignment = HorizontalAlignment.Right,
+                            VerticalAlignment = VerticalAlignment.Top,
+                            Margin = new Thickness(0, -0.5, -0.5, 0),
+                            ToolTip = urgent.DetailText
+                        };
+                        if (isCrit)
+                        {
+                            ApplyBreathingGlow(dot, warnColor, 6.0, 0.35, 1.0);
+                        }
+                        lastRing.Children.Add(dot);
+                    }
+                }
+                _poolsPanel.InvalidateMeasure();
+                if (_capsuleBorder != null) _capsuleBorder.InvalidateMeasure();
+                return;
+            }
+
+            var badge = new Border
+            {
+                CornerRadius = new CornerRadius(4.5),
+                Background = new SolidColorBrush(Color.FromArgb(_isDarkTheme ? (byte)36 : (byte)26, warnColor.R, warnColor.G, warnColor.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(_isDarkTheme ? (byte)112 : (byte)92, warnColor.R, warnColor.G, warnColor.B)),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(5, 1.2, 5, 1.2),
+                Margin = _isVerticalLayout ? new Thickness(0, 6, 0, 0) : new Thickness(8, 0, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                SnapsToDevicePixels = true,
+                Child = new TextBlock
+                {
+                    Text = urgent.BadgeText,
+                    FontFamily = IsTerminalStyle() ? MonoFont : UiFont,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(warnColor),
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            if (isCrit)
+            {
+                ApplyBreathingGlow(badge, warnColor, 7.0, 0.30, 0.92);
+            }
+            _poolsPanel.Children.Add(badge);
+            _poolsPanel.InvalidateMeasure();
+            if (_capsuleBorder != null) _capsuleBorder.InvalidateMeasure();
         }
 
         // 极微圆环态（Micro）：仅保留 20x20px 抗锯齿圆环进度圈 + 居中模型图标，极小空间见缝插针
@@ -7107,7 +8241,7 @@ namespace AntigravityQuotaCapsule
         private void SyncWindowVisibilityAndPosition()
         {
             if (_isDragging || _isSnapAnimating) return;
-            bool isMenuOpen = (_contextMenu != null && _contextMenu.IsOpen) || (_hoverCardPopup != null && _hoverCardPopup.IsOpen);
+            bool isMenuOpen = (_contextMenu != null && _contextMenu.IsOpen) || (_hoverCardPopup != null && _hoverCardPopup.IsOpen) || _isExpiryDialogOpen;
 
             IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
             IntPtr myHwnd = new WindowInteropHelper(this).Handle;
@@ -7201,7 +8335,7 @@ namespace AntigravityQuotaCapsule
             }
             else
             {
-                if (fgHwnd != myHwnd && Visibility == Visibility.Visible)
+                if (!_isExpiryDialogOpen && fgHwnd != myHwnd && Visibility == Visibility.Visible)
                 {
                     HideHoverCard(immediate: true);
                     Visibility = Visibility.Hidden;
@@ -9464,37 +10598,60 @@ namespace AntigravityQuotaCapsule
             sb.Append("{\"version\":\"").Append(UpdateChecker.CurrentVersion).Append("\",\"queriedAt\":\"")
               .Append(DateTime.UtcNow.ToString("o")).Append("\"");
 
+            CapsulePrefs mcpPrefs = LoadPrefsStatic();
+
             if (target == "all" || target == "antigravity")
             {
                 QuotaSnapshot agSnap = null;
                 try { agSnap = agClient.QueryLiveSnapshot(); } catch { }
-                sb.Append(",\"antigravity\":").Append(SerializeSnapshot(agSnap));
+                sb.Append(",\"antigravity\":").Append(SerializeSnapshot(HostClient.Antigravity, agSnap, mcpPrefs));
             }
             if (target == "all" || target == "codex")
             {
                 QuotaSnapshot cxSnap = null;
                 try { cxSnap = codexClient.QueryLiveSnapshot(); } catch { }
-                sb.Append(",\"codex\":").Append(SerializeSnapshot(cxSnap));
+                sb.Append(",\"codex\":").Append(SerializeSnapshot(HostClient.Codex, cxSnap, mcpPrefs));
             }
             if (target == "all" || target == "copilot")
             {
                 QuotaSnapshot cpSnap = null;
                 try { cpSnap = copilotClient.QueryLiveSnapshot(); } catch { }
-                sb.Append(",\"copilot\":").Append(SerializeSnapshot(cpSnap));
+                sb.Append(",\"copilot\":").Append(SerializeSnapshot(HostClient.Copilot, cpSnap, mcpPrefs));
             }
             if (target == "all" || target == "claudecode")
             {
                 QuotaSnapshot clSnap = null;
                 try { clSnap = claudeClient.QueryLiveSnapshot(); } catch { }
-                sb.Append(",\"claudecode\":").Append(SerializeSnapshot(clSnap));
+                sb.Append(",\"claudecode\":").Append(SerializeSnapshot(HostClient.ClaudeCode, clSnap, mcpPrefs));
             }
             sb.Append("}");
             return sb.ToString();
         }
 
-        private static string SerializeSnapshot(QuotaSnapshot snap)
+        private static CapsulePrefs LoadPrefsStatic()
         {
-            if (snap == null) return "{\"ok\":false,\"error\":\"unavailable\",\"pools\":[]}";
+            try
+            {
+                string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string prefsPath = System.IO.Path.Combine(profile, ".gemini", "antigravity", "plugin_data", "quota-bar", "capsule_prefs.json");
+                if (File.Exists(prefsPath))
+                {
+                    string raw = File.ReadAllText(prefsPath, Encoding.UTF8);
+                    using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(raw)))
+                    {
+                        var ser = new DataContractJsonSerializer(typeof(CapsulePrefs));
+                        return ser.ReadObject(ms) as CapsulePrefs;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static string SerializeSnapshot(HostClient client, QuotaSnapshot snap, CapsulePrefs prefs)
+        {
+            SubscriptionExpiryInfo subInfo = SubscriptionExpiryService.Evaluate(client, snap, prefs, DateTime.Now);
+            if (snap == null) return "{\"ok\":false,\"error\":\"unavailable\",\"pools\":[]" + SerializeSubscriptionJsonFragment(subInfo) + "}";
             var sb = new StringBuilder();
             sb.Append("{\"ok\":").Append(snap.Ok ? "true" : "false");
             if (!string.IsNullOrEmpty(snap.Error))
@@ -9522,7 +10679,24 @@ namespace AntigravityQuotaCapsule
                     sb.Append("}");
                 }
             }
-            sb.Append("]}");
+            sb.Append("]").Append(SerializeSubscriptionJsonFragment(subInfo)).Append("}");
+            return sb.ToString();
+        }
+
+        private static string SerializeSubscriptionJsonFragment(SubscriptionExpiryInfo info)
+        {
+            if (info == null || !info.HasExpiry) return "";
+            var sb = new StringBuilder();
+            sb.Append(",\"subscription\":{")
+              .Append("\"daysRemaining\":").Append(info.DaysRemaining)
+              .Append(",\"status\":\"").Append(EscapeJsonString(info.Severity ?? "normal")).Append("\"")
+              .Append(",\"source\":\"").Append(info.IsManual ? "manual" : "auto").Append("\"")
+              .Append(",\"monthlyAutoRoll\":").Append(info.MonthlyAutoRoll ? "true" : "false");
+            if (!string.IsNullOrEmpty(info.PlanName))
+            {
+                sb.Append(",\"plan\":\"").Append(EscapeJsonString(info.PlanName)).Append("\"");
+            }
+            sb.Append("}");
             return sb.ToString();
         }
 

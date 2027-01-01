@@ -16,12 +16,12 @@
 
 Track remaining AI coding quotas and reset times on Windows and macOS. Windows uses a standalone WPF executable. macOS uses a native Swift menu bar app.
 
-## [v3.2.1 · macOS 更新 / macOS updates](https://github.com/imgold2023-dot/quota-capsule/releases/tag/v3.2.1)
+## [v3.3.0 · Subscription Expiry Countdown & Alerts](https://github.com/imgold2023-dot/quota-capsule/releases/tag/v3.3.0)
 
-- **Codex quotas**. When launched from Finder, the app looks for standalone and bundled Codex or ChatGPT CLIs. It queries `codex app-server` and uses the reported duration, so weekly-only plans show 7d. Missing usage no longer appears as 100% remaining.
-- **Multiple displays**. Drag anywhere on the capsule to move it between displays. Its position persists across restarts. Double-click to switch styles.
-- **Display fixes**. Fixed clipped countdowns and rectangular shadows, added a macOS app icon and separate messages for sign-in, timeout and CLI startup errors.
-- **Windows**. Version bump only. Functionality is unchanged from v3.2.0.
+- **Subscription Expiry Countdown (Windows & macOS)**: Hover details card (and macOS expanded popover) now displays remaining subscription days (e.g. `Expires in 6d`).
+- **Auto-Detection + Manual Monthly Auto-Roll**: Automatically reads official subscription expiry and plan tier offline for **OpenAI Codex** (Pro / Plus / Team) and paid **GitHub Copilot** plans (filtering out free-tier monthly resets); also supports manual expiry configuration for any client with optional **monthly auto-roll** across short/leap months.
+- **Restrained ≤3-Day Expiry Badge**: The compact HUD stays 100% minimal in normal periods and only shows a lightweight amber/coral badge when `≤ 3 days` remain (`Micro Rings` overlays a zero-width `6.5px` corner dot so narrow-header auto-dodge is unaffected).
+- **MCP & Silent Polling Refinements**: `get_quota_status` now includes `subscription` metadata, and `agy` polling suppresses background updater console flashes.
 
 ## Visual Preview
 
@@ -39,7 +39,7 @@ Track remaining AI coding quotas and reset times on Windows and macOS. Windows u
   <img src="docs/assets/mac-preview.png" width="760" alt="Quota Capsule macOS Exclusive Preview: Dynamic Notch, Apple Glass, Pro HUD, Expanded Card & Live Menu Bar Quota Rings" />
 </p>
 
-## Key Features (v3.2.1)
+## Key Features (v3.3.0)
 
 - **Five Peer Visual Modes (Windows) + Three Signature macOS Styles**:
   - **Ghost HUD (Default)**: Completely borderless and transparent, sampling host window luminance in real time to adapt text contrast automatically with true-color brand vector icons.

@@ -16,12 +16,12 @@
 
 在 Windows 和 macOS 上查看 AI 编程工具的剩余额度和重置时间。 Windows 使用原生 WPF 单文件，macOS 使用 Swift 菜单栏应用。
 
-## [v3.2.1 · macOS 更新 / macOS updates](https://github.com/imgold2023-dot/quota-capsule/releases/tag/v3.2.1)
+## [v3.3.0 · 订阅到期倒计时与临期预警](https://github.com/imgold2023-dot/quota-capsule/releases/tag/v3.3.0)
 
-- **Codex 额度**。从 Finder 启动时也会查找独立安装及 Codex、ChatGPT 应用内的 CLI。通过 `codex app-server` 查询额度，按实际窗口时长显示，仅有周额度时显示 7d。缺少用量数据时不再显示 100%。
-- **跨屏拖动**。按住胶囊任意位置拖动，重启后恢复位置。双击仍可切换样式。
-- **显示修复**。修复倒计时截断和矩形阴影，加入 macOS 应用图标。未登录、超时及 CLI 启动失败时分别提示。
-- **Windows**。同步版本号，功能与 v3.2.0 相同。
+- **订阅到期剩余天数展示（Windows & macOS 双端）**：悬停详情卡（macOS 展开详情卡）新增订阅有效期剩余天数展示（如 `剩 6 天到期`）。
+- **零配置自动识别 + 全客户端手动设置**：自动从本地官方认证信息离线读取 **OpenAI Codex**（Pro / Plus / Team）与 **GitHub Copilot** 付费订阅的到期天数与套餐类型（严格排除免费配额重置误报）；同时支持在右键菜单（macOS 详情卡）为任意客户端手动设置到期日，并支持**到期后按月自动顺延**（自动适配大小月与闰年月底）。
+- **临期轻量提醒角标（≤3 天）**：平时主悬浮胶囊保持 100% 极简无角标；仅在剩余 `≤ 3 天`（含今日到期与刚过期）时在主胶囊旁显示轻量琥珀黄/珊瑚红角标（`Micro Rings` 极微圆环模式下叠放 `6.5px` 提醒圆点，横向宽度零膨胀）。
+- **MCP 与无感静默体验优化**：`get_quota_status` 同步输出 `subscription` 字段；调用 `agy usage --json` 时默认禁用后台自检避免命令框闪现。
 
 ## 视觉预览
 
@@ -39,7 +39,7 @@
   <img src="docs/assets/mac-preview.png" width="760" alt="Quota Capsule macOS 特供版预览：Dynamic Notch 灵动极光岛、Apple Glass 液态毛玻璃、Pro HUD 专业仪表与 Menu Bar 实时动态额度圆环" />
 </p>
 
-## 核心特性（v3.2.1）
+## 核心特性（v3.3.0）
 
 - **五种同级高颜值形态（Windows）+ 三套 Mac 特供风格（macOS）**：
   - **无界融屏（Ghost HUD，默认）**：平时透明无边框直接融进宿主顶栏，实时像素采样自动适配深浅底色与字色；品牌原色矢量图标，零视觉噪音。

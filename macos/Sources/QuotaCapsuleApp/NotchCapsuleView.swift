@@ -92,13 +92,38 @@ public struct CompactNotchCapsuleView: View {
     public let style: MacVisualStyle
     public let snapshot: QuotaSnapshot
     public let countdownText: String?
+    public let expiryWarning: SubscriptionExpiryInfo?
     public let isChinese: Bool
 
-    public init(style: MacVisualStyle, snapshot: QuotaSnapshot, countdownText: String? = nil, isChinese: Bool = I18n.isChinese) {
+    public init(
+        style: MacVisualStyle,
+        snapshot: QuotaSnapshot,
+        countdownText: String? = nil,
+        expiryWarning: SubscriptionExpiryInfo? = nil,
+        isChinese: Bool = I18n.isChinese
+    ) {
         self.style = style
         self.snapshot = snapshot
         self.countdownText = countdownText
+        self.expiryWarning = expiryWarning
         self.isChinese = isChinese
+    }
+
+    @ViewBuilder
+    private func expiryBadgeView(_ info: SubscriptionExpiryInfo) -> some View {
+        let isCrit = info.severity == "critical"
+        let tone = isCrit
+            ? Color(red: 0.973, green: 0.443, blue: 0.443)
+            : Color(red: 0.984, green: 0.749, blue: 0.141)
+        Text(info.badgeText)
+            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+            .foregroundColor(tone)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(Capsule().fill(tone.opacity(0.16)))
+            .overlay(Capsule().strokeBorder(tone.opacity(0.52), lineWidth: 0.85))
     }
 
     public var body: some View {
@@ -163,6 +188,10 @@ public struct CompactNotchCapsuleView: View {
                     .padding(.vertical, 3)
                     .background(Capsule().fill(Color.white.opacity(0.08)))
             }
+
+            if let warn = expiryWarning, warn.showCapsuleBadge {
+                expiryBadgeView(warn)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -208,6 +237,10 @@ public struct CompactNotchCapsuleView: View {
                         .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundColor(.white)
                 }
+            }
+
+            if let warn = expiryWarning, warn.showCapsuleBadge {
+                expiryBadgeView(warn)
             }
         }
         .padding(.horizontal, 15)
@@ -270,6 +303,10 @@ public struct CompactNotchCapsuleView: View {
                     LedScaleBar(percent: pool.remainingPercent, segments: 11)
                 }
             }
+
+            if let warn = expiryWarning, warn.showCapsuleBadge {
+                expiryBadgeView(warn)
+            }
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 7.5)
@@ -290,28 +327,41 @@ public struct ExpandedNotchCardView: View {
     public let activeStyle: MacVisualStyle
     public let snapshot: QuotaSnapshot
     public let burnMinutesByPool: [String: Int]
+    public let subscriptionInfo: SubscriptionExpiryInfo?
+    public let manualSubscription: ManualSubscriptionEntry?
     public let updateStatusText: String?
     public let isChinese: Bool
     public var onSelectClient: ((HostClient) -> Void)?
     public var onSelectStyle: ((MacVisualStyle) -> Void)?
     public var onToggleLanguage: (() -> Void)?
+    public var onSaveManualSubscription: ((String, Bool) -> Void)?
+    public var onClearManualSubscription: (() -> Void)?
     public var onRefresh: (() -> Void)?
     public var onToggleFloating: (() -> Void)?
     public var onCheckUpdate: (() -> Void)?
     public var onQuit: (() -> Void)?
+
+    @State private var isEditingExpiry: Bool = false
+    @State private var expiryDateInput: String = ""
+    @State private var monthlyRollInput: Bool = true
+    @State private var expiryInputError: Bool = false
 
     public init(
         activeClient: HostClient,
         activeStyle: MacVisualStyle,
         snapshot: QuotaSnapshot,
         burnMinutesByPool: [String: Int] = [:],
+        subscriptionInfo: SubscriptionExpiryInfo? = nil,
+        manualSubscription: ManualSubscriptionEntry? = nil,
         updateStatusText: String? = nil,
         isChinese: Bool = I18n.isChinese,
         onSelectClient: ((HostClient) -> Void)? = nil,
         onSelectStyle: ((MacVisualStyle) -> Void)? = nil,
         onToggleLanguage: (() -> Void)? = nil,
+        onSaveManualSubscription: ((String, Bool) -> Void)? = nil,
+        onClearManualSubscription: (() -> Void)? = nil,
         onRefresh: (() -> Void)? = nil,
-        onToggleFloating: (( ) -> Void)? = nil,
+        onToggleFloating: (() -> Void)? = nil,
         onCheckUpdate: (() -> Void)? = nil,
         onQuit: (() -> Void)? = nil
     ) {
@@ -319,11 +369,15 @@ public struct ExpandedNotchCardView: View {
         self.activeStyle = activeStyle
         self.snapshot = snapshot
         self.burnMinutesByPool = burnMinutesByPool
+        self.subscriptionInfo = subscriptionInfo
+        self.manualSubscription = manualSubscription
         self.updateStatusText = updateStatusText
         self.isChinese = isChinese
         self.onSelectClient = onSelectClient
         self.onSelectStyle = onSelectStyle
         self.onToggleLanguage = onToggleLanguage
+        self.onSaveManualSubscription = onSaveManualSubscription
+        self.onClearManualSubscription = onClearManualSubscription
         self.onRefresh = onRefresh
         self.onToggleFloating = onToggleFloating
         self.onCheckUpdate = onCheckUpdate
@@ -407,6 +461,8 @@ public struct ExpandedNotchCardView: View {
                     .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
                 }
             }
+
+            subscriptionSection
 
             Divider().background(Color.white.opacity(0.12))
 
@@ -497,6 +553,180 @@ public struct ExpandedNotchCardView: View {
                 .opacity(0.72)
         )
         .shadow(color: Color.black.opacity(0.50), radius: 18, x: 0, y: 8)
+        .onChange(of: activeClient) { _ in
+            isEditingExpiry = false
+            expiryInputError = false
+        }
+    }
+
+    @ViewBuilder
+    private var subscriptionSection: some View {
+        let info = subscriptionInfo
+        let hasExp = info?.hasExpiry == true
+        let sev = info?.severity ?? "none"
+        let badgeTone: Color = sev == "critical"
+            ? Color(red: 0.973, green: 0.443, blue: 0.443)
+            : (sev == "warning" ? Color(red: 0.984, green: 0.749, blue: 0.141) : Color.white.opacity(0.86))
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                let planPart: String = {
+                    guard let p = info?.planName, !p.isEmpty, p.lowercased() != "free" else { return "" }
+                    return " · \(p)"
+                }()
+                let rollPart: String = (info?.isManual == true && info?.monthlyAutoRoll == true)
+                    ? (isChinese ? " (按月)" : " (Monthly)")
+                    : ""
+                Text((isChinese ? "订阅有效期" : "Subscription") + planPart + rollPart)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundColor(Color.white.opacity(0.68))
+
+                Spacer()
+
+                if hasExp, let detail = info?.detailText {
+                    Text(detail)
+                        .font(.system(size: 10.2, weight: info?.showCapsuleBadge == true ? .semibold : .medium, design: .rounded))
+                        .foregroundColor(badgeTone)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule().fill(
+                                (sev == "critical" || sev == "warning")
+                                    ? badgeTone.opacity(0.16)
+                                    : Color.white.opacity(0.08)
+                            )
+                        )
+                } else {
+                    Text(isChinese ? "未设置" : "Not set")
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundColor(Color.white.opacity(0.42))
+                }
+
+                if onSaveManualSubscription != nil {
+                    Button(action: { toggleExpiryEditor() }) {
+                        Text(isEditingExpiry ? (isChinese ? "收起" : "Close") : (isChinese ? "设置" : "Set"))
+                            .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                            .foregroundColor(Color(red: 0.376, green: 0.647, blue: 0.980))
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(Color(red: 0.376, green: 0.647, blue: 0.980).opacity(0.15)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if isEditingExpiry {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 6) {
+                        TextField("YYYY-MM-DD", text: $expiryDateInput)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(expiryInputError ? Color(red: 0.973, green: 0.443, blue: 0.443) : Color.white.opacity(0.18), lineWidth: 0.9)
+                            )
+
+                        quickAddChip(title: isChinese ? "+7天" : "+7d", component: .day, value: 7)
+                        quickAddChip(title: isChinese ? "+1月" : "+1m", component: .month, value: 1)
+                        quickAddChip(title: isChinese ? "+1年" : "+1y", component: .year, value: 1)
+                    }
+
+                    HStack {
+                        Toggle(isOn: $monthlyRollInput) {
+                            Text(isChinese ? "到期后按月自动顺延" : "Auto-roll monthly")
+                                .font(.system(size: 10.2))
+                                .foregroundColor(Color.white.opacity(0.78))
+                        }
+                        .toggleStyle(.checkbox)
+
+                        Spacer()
+
+                        if manualSubscription != nil {
+                            Button(action: {
+                                onClearManualSubscription?()
+                                isEditingExpiry = false
+                                expiryInputError = false
+                            }) {
+                                Text(isChinese ? "清除" : "Clear")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(Color(red: 0.973, green: 0.443, blue: 0.443))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.06)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button(action: { commitManualExpiry() }) {
+                            Text(isChinese ? "保存" : "Save")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(Color(red: 0.220, green: 0.741, blue: 0.973).opacity(0.85)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.045)))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7.5)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.04)))
+    }
+
+    private func quickAddChip(title: String, component: Calendar.Component, value: Int) -> some View {
+        Button(action: {
+            if let next = Calendar.current.date(byAdding: component, value: value, to: Date()) {
+                expiryDateInput = SubscriptionExpiryFormatter.formatCalendarDate(next)
+                expiryInputError = false
+            }
+        }) {
+            Text(title)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundColor(Color.white.opacity(0.82))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggleExpiryEditor() {
+        if isEditingExpiry {
+            isEditingExpiry = false
+            expiryInputError = false
+            return
+        }
+        if let manual = manualSubscription, !manual.expiryDate.isEmpty {
+            expiryDateInput = manual.expiryDate
+            monthlyRollInput = manual.monthlyAutoRoll
+        } else if let info = subscriptionInfo, info.hasExpiry, !info.targetDateString.isEmpty {
+            expiryDateInput = info.targetDateString
+            monthlyRollInput = true
+        } else if let nextMonth = Calendar.current.date(byAdding: .month, value: 1, to: Date()) {
+            expiryDateInput = SubscriptionExpiryFormatter.formatCalendarDate(nextMonth)
+            monthlyRollInput = true
+        }
+        expiryInputError = false
+        isEditingExpiry = true
+    }
+
+    private func commitManualExpiry() {
+        guard let parsed = SubscriptionExpiryFormatter.parseCalendarDate(expiryDateInput) else {
+            expiryInputError = true
+            return
+        }
+        let normalized = SubscriptionExpiryFormatter.formatCalendarDate(parsed)
+        onSaveManualSubscription?(normalized, monthlyRollInput)
+        expiryInputError = false
+        isEditingExpiry = false
     }
 
     private func poolRow(_ pool: QuotaPool) -> some View {
